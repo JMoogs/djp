@@ -581,6 +581,99 @@ impl Dictionary {
         Ok(())
     }
 
+    pub fn remove_yomitan(&mut self, source_id: SourceID) -> Result<(), DictionaryError> {
+        tracing::info!("Removing Yomitan dictionary with ID {}", source_id.0);
+
+        // Remove the source info
+        self.metadata.dictionaries.retain(|x| x.id != source_id);
+        self.metadata.save()?;
+
+        // Remove kanji data + kanji meta data
+
+        self.kanji.iter().for_each(|x| {
+            if let Ok((character, details)) = x {
+                let character = String::from_utf8(character.to_vec()).unwrap();
+                let mut details = KanjiInfoInner::from_sled(&details);
+                details.onyomi.retain(|x| x.get_source_id() != source_id);
+                details.kunyomi.retain(|x| x.get_source_id() != source_id);
+                details.tags.retain(|x| x.get_source_id() != source_id);
+                details.meanings.retain(|x| x.get_source_id() != source_id);
+                details
+                    .frequencies
+                    .retain(|x| x.get_source_id() != source_id);
+
+                if details.onyomi.is_empty()
+                    && details.kunyomi.is_empty()
+                    && details.tags.is_empty()
+                    && details.meanings.is_empty()
+                    && details.frequencies.is_empty()
+                {
+                    self.kanji.remove(&character).unwrap();
+                } else {
+                    self.kanji.insert(character, details.to_sled()).unwrap();
+                }
+            }
+        });
+
+        // Remove tag data
+
+        self.tag_info.iter().for_each(|x| {
+            if let Ok((key, _)) = x {
+                let tag_index = TagInfoIndex::from_sled(&key);
+                if tag_index.source_id == source_id {
+                    self.tag_info.remove(key).unwrap();
+                }
+            }
+        });
+
+        // Remove term data + term meta data
+
+        self.terms.iter().for_each(|x| {
+            if let Ok((term, details)) = x {
+                let term = String::from_utf8(term.to_vec()).unwrap();
+                let mut details = TermInfoInner::from_sled(&details);
+                details.readings.retain(|x| x.get_source_id() != source_id);
+                details
+                    .definition_tags
+                    .retain(|x| x.get_source_id() != source_id);
+                details.term_tags.retain(|x| x.get_source_id() != source_id);
+                details
+                    .deinflection_rules
+                    .retain(|x| x.get_source_id() != source_id);
+                details
+                    .definitions
+                    .retain(|x| x.get_source_id() != source_id);
+                details
+                    .frequencies
+                    .retain(|x| x.get_source_id() != source_id);
+                details.pitch.retain(|x| x.get_source_id() != source_id);
+                details.ipa.retain(|x| x.get_source_id() != source_id);
+                details.sort_info.retain(|x| x.get_source_id() != source_id);
+
+                if details.readings.is_empty()
+                    && details.definition_tags.is_empty()
+                    && details.term_tags.is_empty()
+                    && details.deinflection_rules.is_empty()
+                    && details.definitions.is_empty()
+                    && details.frequencies.is_empty()
+                    && details.pitch.is_empty()
+                    && details.ipa.is_empty()
+                    && details.sort_info.is_empty()
+                {
+                    self.terms.remove(&term).unwrap();
+                } else {
+                    self.terms.insert(term, details.to_sled()).unwrap();
+                }
+            }
+        });
+
+        tracing::info!("Removed Yomitan dictionary with ID {}", source_id.0);
+
+        self.rebuild_index();
+
+        Ok(())
+    }
+
     fn lookup_source_info_inner(&self, id: SourceID) -> Option<DictionarySourceInfo> {
         self.metadata
             .dictionaries
