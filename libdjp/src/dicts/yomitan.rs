@@ -29,11 +29,12 @@ impl YomitanDict {
     ///
     /// Panics if the file does not exist or is not a valid zip file
     pub fn from_zip(file: &str) -> Result<Self, DictError> {
+        tracing::info!("Loading Yomitan dictionary from zip file: {}", file);
         // Read the contents of the zip file
         let file = std::fs::File::open(file).unwrap();
         let mut archive = zip::ZipArchive::new(file).unwrap();
 
-        let mut index = None;
+        let mut index: Option<DictionaryIndex> = None;
         let mut kanji_banks = Vec::new();
         let mut kanji_meta_banks = Vec::new();
         let mut tag_banks = Vec::new();
@@ -103,6 +104,11 @@ impl YomitanDict {
                     acc
                 },
             ));
+
+            tracing::info!(
+                "Loaded Yomitan dictionary: {}",
+                index.as_ref().unwrap().title
+            );
 
             Ok(Self {
                 index: index.unwrap(),

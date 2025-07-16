@@ -16,10 +16,8 @@ use std::{
     collections::HashMap,
     fmt::Debug,
     ops::{Deref, DerefMut},
-    sync::{
-        LazyLock,
-        atomic::{AtomicU16, AtomicU64},
-    },
+    path::PathBuf,
+    sync::{LazyLock, atomic::AtomicU64},
 };
 use yomitan::{
     ContentNode, DetailedTermDefinition, KanjiCharacter, StructuredContent, YTTermDefinition,
@@ -28,14 +26,36 @@ use yomitan::{
 pub use formatting::ToHtml;
 pub use yomitan::YomitanDict;
 
+/// Dictionary error type
+#[derive(Debug, thiserror::Error)]
+pub enum DictionaryError {
+    #[error("Serialization error: {0}")]
+    SerializationError(#[from] serde_json::Error),
+
+    #[error("IO error: {0}")]
+    IoError(#[from] std::io::Error),
+
+    #[error("Sled error: {0}")]
+    SledError(#[from] sled::Error),
+
+    #[error("The path is invalid or does not exist")]
+    InvalidPath,
+}
+
+/// The type of frequency mode used in the dictionary
 #[derive(Serialize, Deserialize, Copy, Clone, Debug)]
 pub enum FrequencyMode {
+    /// Frequency is based on the number of occurrences of the term in the source, i.e. a higher
+    /// value means the term is more common
     #[serde(rename = "occurrence-based")]
     OccurrenceBased,
+    /// Frequencies are ranked i.e. a frequency of 1 means the term is the most common,
     #[serde(rename = "rank-based")]
     RankBased,
 }
 
+/// A trait for types that can be converted to and from sled's byte representation before being
+/// stored and retrieved from the database.
 trait SledType {
     fn from_sled(value: &[u8]) -> Self;
     fn to_sled(&self) -> Vec<u8>;
@@ -46,9 +66,19 @@ trait SledType {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ID(u64);
 /// A counter used to create unique IDs
-static ID_COUNTER: LazyLock<AtomicU64> = LazyLock::new(|| AtomicU64::new(0));
+/// Start at the current UNIX timestamp shifted left by 32 bits to ensure uniqueness
+static ID_COUNTER: LazyLock<AtomicU64> = LazyLock::new(|| {
+    AtomicU64::new(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            << 32,
+    )
+});
 
 impl ID {
+    /// Create a new unique ID
     fn new() -> Self {
         ID(ID_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
     }
@@ -63,12 +93,16 @@ impl From<u64> for ID {
 /// An ID that is unique to a source, used to identify the source of a piece of information
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SourceID(u16);
-/// A counter used to create unique IDs for each source
-static SOURCE_ID_COUNTER: LazyLock<AtomicU16> = LazyLock::new(|| AtomicU16::new(0));
 
 impl SourceID {
-    fn new() -> Self {
-        SourceID(SOURCE_ID_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    fn new(dict: &mut Dictionary) -> Self {
+        // Get the last source ID from the dictionary metadata and increment it
+        let id = dict.metadata.last_source_id + 1;
+        dict.metadata.last_source_id = id;
+        // Save the metadata to persist the change
+        dict.metadata.save().unwrap();
+
+        SourceID(id)
     }
 }
 
@@ -90,30 +124,40 @@ impl From<u16> for SourceID {
 
 /// Metadata for a dictionary, including creation time
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DictionaryMetaData {
+pub struct DictionaryMetadata {
     /// The creation time of the dictionary as a UNIX timestamp
     pub created: String,
+    pub path: PathBuf,
+    pub dictionaries: Vec<DictionarySourceInfo>,
+    pub last_source_id: u16,
 }
 
-impl DictionaryMetaData {
-    pub fn new() -> Self {
-        DictionaryMetaData {
+impl DictionaryMetadata {
+    pub fn new<P: AsRef<std::path::Path>>(path: P) -> Self {
+        DictionaryMetadata {
             created: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_secs()
                 .to_string(),
+            path: path.as_ref().to_path_buf(),
+            dictionaries: Vec::new(),
+            last_source_id: 0,
         }
+    }
+
+    pub fn save(&self) -> Result<(), DictionaryError> {
+        let metadata_path = self.path.join("metadata.json");
+        std::fs::write(metadata_path, serde_json::to_string_pretty(self)?)?;
+        Ok(())
     }
 }
 
 /// A set of dictionaries that can be used to look up kanji and terms
 #[derive(Debug)]
 pub struct Dictionary {
-    metadata: DictionaryMetaData,
+    metadata: DictionaryMetadata,
     /// The metadata of each source dictionary stored behind the ID of the source dictionary
-    // source_info: HashMap<SourceID, DictionarySourceInfo>,
-    source_info: Tree,
     // kanji: HashMap<String, KanjiInfoInner>,
     kanji: Tree,
     // terms: HashMap<String, TermInfoInner>,
@@ -136,45 +180,113 @@ struct Index {
 }
 
 impl Dictionary {
-    /// Create a new dictionary at the path
+    /// Load a dictionary from the given path, or create a new one if it does not exist
     ///
-    /// Fails if the path already exists
-    pub fn new<P: AsRef<std::path::Path>>(path: P) -> Result<Self, String> {
-        // Create a folder to store the data in, ensuring it didn't already exist
-        if path.as_ref().exists() {}
+    /// Errors if something exists at the path that is not a dictionary
+    pub fn load_or_create<P: AsRef<std::path::Path>>(path: P) -> Result<Self, DictionaryError> {
+        if Self::exists(&path) {
+            Self::load(path)
+        } else {
+            Self::new(path)
+        }
+    }
 
-        // Check if the metadata file exists
+    /// Check if a dictionary exists at the given path
+    pub fn exists<P: AsRef<std::path::Path>>(path: P) -> bool {
+        // Ensure the path exists
+        if !path.as_ref().exists() {
+            return false;
+        };
+
+        // Ensure the path is a directory
+        if !path.as_ref().is_dir() {
+            return false;
+        };
+
+        // Check that we have a metadata file
         let metadata_path = path.as_ref().join("metadata.json");
         if !metadata_path.exists() {
-            let metadata = DictionaryMetaData::new();
-            std::fs::write(metadata_path, serde_json::to_string(&metadata).unwrap())
-                .unwrap_or_else(|_| {
-                    panic!("Failed to write metadata to {}", metadata_path.display())
-                });
+            return false;
+        };
+
+        // Check we have a sled database file
+        let sled_path = path.as_ref().join("dictionary.sled");
+        if !sled_path.exists() {
+            return false;
+        };
+
+        true
+    }
+
+    /// Load a dictionary from the given path
+    pub fn load<P: AsRef<std::path::Path>>(path: P) -> Result<Self, DictionaryError> {
+        // Ensure the dictionary exists and is a valid directory
+        if !Self::exists(&path) {
+            return Err(DictionaryError::InvalidPath);
         }
 
-        // Open the sled database at the path
+        let metadata_path = path.as_ref().join("metadata.json");
         let sled_path = path.as_ref().join("dictionary.sled");
-        let backing_db = sled::open(sled_path).unwrap_or_else(|_| {
-            panic!(
-                "Failed to open sled database at {}",
-                path.as_ref().display()
-            )
-        });
 
-        Dictionary {
-            source_info: backing_db.open_tree("source_info").unwrap(),
-            kanji: backing_db.open_tree("kanji").unwrap(),
-            terms: backing_db.open_tree("terms").unwrap(),
-            tag_info: backing_db.open_tree("tag_info").unwrap(),
+        let metadata = std::fs::read_to_string(&metadata_path)?;
+        let metadata: DictionaryMetadata = serde_json::from_str(&metadata)?;
+
+        let backing_db = sled::open(sled_path)?;
+
+        tracing::info!("Loaded dictionary from {}", path.as_ref().display());
+
+        Ok(Dictionary {
+            metadata,
+            kanji: backing_db.open_tree("kanji")?,
+            terms: backing_db.open_tree("terms")?,
+            tag_info: backing_db.open_tree("tag_info")?,
             index: Index {
-                kanji_by_reading: backing_db.open_tree("kanji_by_reading").unwrap(),
-                kanji_by_meaning: backing_db.open_tree("kanji_by_meaning").unwrap(),
-                terms_by_reading: backing_db.open_tree("terms_by_reading").unwrap(),
-                terms_by_meaning: backing_db.open_tree("terms_by_meaning").unwrap(),
+                kanji_by_reading: backing_db.open_tree("kanji_by_reading")?,
+                kanji_by_meaning: backing_db.open_tree("kanji_by_meaning")?,
+                terms_by_reading: backing_db.open_tree("terms_by_reading")?,
+                terms_by_meaning: backing_db.open_tree("terms_by_meaning")?,
             },
             backing_db,
+        })
+    }
+
+    /// Create a new dictionary at the given path
+    ///
+    /// Fails if the path already exists
+    pub fn new<P: AsRef<std::path::Path>>(path: P) -> Result<Self, DictionaryError> {
+        // Error if the path already exists
+        if path.as_ref().exists() {
+            return Err(DictionaryError::InvalidPath);
         }
+
+        std::fs::create_dir_all(path.as_ref())?;
+
+        // Write metadata
+        let metadata = DictionaryMetadata::new(&path);
+        std::fs::write(
+            path.as_ref().join("metadata.json"),
+            serde_json::to_string_pretty(&metadata).unwrap(),
+        )?;
+
+        // Create the sled database
+        let sled_path = path.as_ref().join("dictionary.sled");
+        let backing_db = sled::open(sled_path)?;
+
+        tracing::info!("Created new dictionary at {}", path.as_ref().display());
+
+        Ok(Dictionary {
+            metadata,
+            kanji: backing_db.open_tree("kanji")?,
+            terms: backing_db.open_tree("terms")?,
+            tag_info: backing_db.open_tree("tag_info")?,
+            index: Index {
+                kanji_by_reading: backing_db.open_tree("kanji_by_reading")?,
+                kanji_by_meaning: backing_db.open_tree("kanji_by_meaning")?,
+                terms_by_reading: backing_db.open_tree("terms_by_reading")?,
+                terms_by_meaning: backing_db.open_tree("terms_by_meaning")?,
+            },
+            backing_db,
+        })
     }
 
     /// Lookup a kanji character in the dictionary
@@ -351,42 +463,40 @@ impl Dictionary {
     }
 
     /// Add a Yomitan dictionary to the collection
-    pub fn with_yomitan(mut self, dict: YomitanDict) -> Self {
-        self.add_yomitan(dict);
-        self
+    pub fn with_yomitan(mut self, dict: YomitanDict) -> Result<Self, DictionaryError> {
+        self.add_yomitan(dict)?;
+        Ok(self)
     }
 
     /// Add a Yomitan dictionary to the collection
-    pub fn add_yomitan(&mut self, dict: YomitanDict) {
+    pub fn add_yomitan(&mut self, dict: YomitanDict) -> Result<(), DictionaryError> {
         // Add the source info
-        let source_info = DictionarySourceInfo::from(dict.index);
+        let source_info = dict.index.to_source_info(self);
 
-        // Check if the source info is already in the database
-        // If it is, we don't need to add it again
-        // TODO: Check versions and replace older versions with newer ones
-        if self.source_info.iter().any(|x| {
-            if let Ok((_, inf)) = x {
-                let inf = DictionarySourceInfo::from_sled(&inf);
-                inf.title == source_info.title
-            } else {
-                false
+        tracing::info!("Adding Yomitan dictionary '{}'...", source_info.title);
+
+        // Check if we already have the dictionary, and if so, skip adding it
+        for dict in self.metadata.dictionaries.iter() {
+            // TODO: Check versions and replace older versions with newer ones
+            if dict.title == source_info.title {
+                tracing::info!(
+                    "Dictionary '{}' already exists in the database, skipping...",
+                    source_info.title
+                );
+                return Ok(());
             }
-        }) {
-            return;
         }
 
         let source_id = source_info.id;
-        self.source_info
-            .insert(source_id.to_sled(), source_info.to_sled())
-            .unwrap();
+        self.metadata.dictionaries.push(source_info.clone());
+        self.metadata.save()?;
 
         // Add kanji data
         for kanji in dict.kanji_bank.0 {
             let character = kanji.0.clone();
             let info = self
                 .kanji
-                .get(&character)
-                .unwrap()
+                .get(&character)?
                 .map(|x| KanjiInfoInner::from_sled(&x));
             let mut info = info.unwrap_or(KanjiInfoInner::new(character.clone()));
             info.add_yomitan_kanji(source_id, kanji);
@@ -464,14 +574,19 @@ impl Dictionary {
             self.terms.insert(t.clone(), info.to_sled()).unwrap();
         }
 
+        tracing::info!("Added Yomitan dictionary '{}'", source_info.title,);
+
         self.update_index();
+
+        Ok(())
     }
 
     fn lookup_source_info_inner(&self, id: SourceID) -> Option<DictionarySourceInfo> {
-        self.source_info
-            .get(&id.to_sled())
-            .ok()?
-            .map(|x| DictionarySourceInfo::from_sled(&x))
+        self.metadata
+            .dictionaries
+            .iter()
+            .find(|x| x.id == id)
+            .cloned()
     }
 
     fn update_index(&mut self) {
@@ -642,25 +757,29 @@ pub struct DictionarySourceInfo {
     pub frequency_mode: Option<FrequencyMode>,
 }
 
-impl SledType for DictionarySourceInfo {
-    fn from_sled(value: &[u8]) -> Self {
-        serde_json::from_slice(value).unwrap()
-    }
+// impl From<yomitan::DictionaryIndex> for DictionarySourceInfo {
+//     fn from(index: yomitan::DictionaryIndex) -> Self {
+//         DictionarySourceInfo {
+//             id: SourceID::new(),
+//             title: index.title,
+//             revision: index.revision,
+//             author: index.author,
+//             description: index.description,
+//             frequency_mode: index.frequency_mode,
+//         }
+//     }
+// }
 
-    fn to_sled(&self) -> Vec<u8> {
-        serde_json::to_vec(self).unwrap()
-    }
-}
-
-impl From<yomitan::DictionaryIndex> for DictionarySourceInfo {
-    fn from(index: yomitan::DictionaryIndex) -> Self {
+impl yomitan::DictionaryIndex {
+    /// Convert a Yomitan dictionary index to a DictionarySourceInfo
+    pub fn to_source_info(self, dict: &mut Dictionary) -> DictionarySourceInfo {
         DictionarySourceInfo {
-            id: SourceID::new(),
-            title: index.title,
-            revision: index.revision,
-            author: index.author,
-            description: index.description,
-            frequency_mode: index.frequency_mode,
+            id: SourceID::new(dict),
+            title: self.title,
+            revision: self.revision,
+            author: self.author,
+            description: self.description,
+            frequency_mode: self.frequency_mode,
         }
     }
 }
@@ -749,7 +868,7 @@ impl KanjiInfoInner {
         let unique_id = ID::new();
 
         // Ensure data is being added to the correct kanji
-        assert_eq!(character, self.kanji);
+        debug_assert_eq!(character, self.kanji);
 
         onyomi.split_whitespace().for_each(|onyomi| {
             self.onyomi.push(SourcedInfo {
@@ -789,7 +908,7 @@ impl KanjiInfoInner {
         let unique_id = ID::new();
 
         // Ensure data is being added to the correct kanji
-        assert_eq!(character, self.kanji);
+        debug_assert_eq!(character, self.kanji);
 
         if frequency.get_integer().is_some() {
             self.frequencies.push(SourcedInfo {
@@ -874,7 +993,7 @@ impl TermInfoInner {
         let unique_id = ID::new();
 
         // Ensure data is being added to the correct term
-        assert_eq!(term_name, self.term);
+        debug_assert_eq!(term_name, self.term);
 
         // Reading field is left empty if the term is the same as the reading (i.e. we have a fully
         // kana term)
@@ -938,7 +1057,7 @@ impl TermInfoInner {
         let yomitan::TermMeta(term_name, _, metadata) = term;
         let unique_id = ID::new();
         // Ensure data is being added to the correct term
-        assert_eq!(term_name, self.term);
+        debug_assert_eq!(term_name, self.term);
 
         match metadata {
             yomitan::TermMetaObject::Freq(term_frequency) => {
