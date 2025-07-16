@@ -88,9 +88,29 @@ impl From<u16> for SourceID {
     }
 }
 
+/// Metadata for a dictionary, including creation time
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DictionaryMetaData {
+    /// The creation time of the dictionary as a UNIX timestamp
+    pub created: String,
+}
+
+impl DictionaryMetaData {
+    pub fn new() -> Self {
+        DictionaryMetaData {
+            created: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+                .to_string(),
+        }
+    }
+}
+
 /// A set of dictionaries that can be used to look up kanji and terms
 #[derive(Debug)]
 pub struct Dictionary {
+    metadata: DictionaryMetaData,
     /// The metadata of each source dictionary stored behind the ID of the source dictionary
     // source_info: HashMap<SourceID, DictionarySourceInfo>,
     source_info: Tree,
@@ -116,9 +136,32 @@ struct Index {
 }
 
 impl Dictionary {
-    /// Create a new dictionary at the path or open the dictionary at the path
-    pub fn new<P: AsRef<std::path::Path>>(path: P) -> Self {
-        let backing_db = sled::open(path).unwrap();
+    /// Create a new dictionary at the path
+    ///
+    /// Fails if the path already exists
+    pub fn new<P: AsRef<std::path::Path>>(path: P) -> Result<Self, String> {
+        // Create a folder to store the data in, ensuring it didn't already exist
+        if path.as_ref().exists() {}
+
+        // Check if the metadata file exists
+        let metadata_path = path.as_ref().join("metadata.json");
+        if !metadata_path.exists() {
+            let metadata = DictionaryMetaData::new();
+            std::fs::write(metadata_path, serde_json::to_string(&metadata).unwrap())
+                .unwrap_or_else(|_| {
+                    panic!("Failed to write metadata to {}", metadata_path.display())
+                });
+        }
+
+        // Open the sled database at the path
+        let sled_path = path.as_ref().join("dictionary.sled");
+        let backing_db = sled::open(sled_path).unwrap_or_else(|_| {
+            panic!(
+                "Failed to open sled database at {}",
+                path.as_ref().display()
+            )
+        });
+
         Dictionary {
             source_info: backing_db.open_tree("source_info").unwrap(),
             kanji: backing_db.open_tree("kanji").unwrap(),
