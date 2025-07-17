@@ -22,17 +22,19 @@ pub enum DictError {
     NoIndexFile,
     #[error("failed to serialize dictionary")]
     SerializationError(#[from] serde_json::Error),
+    #[error("IO error: {0}")]
+    IoError(#[from] std::io::Error),
+    #[error("zip error: {0}")]
+    ZipError(#[from] zip::result::ZipError),
 }
 
 impl YomitanDict {
     /// Create a new dictionary from a yomitan zip file
-    ///
-    /// Panics if the file does not exist or is not a valid zip file
     pub fn from_zip(file: &str) -> Result<Self, DictError> {
         tracing::info!("Loading Yomitan dictionary from zip file: {}", file);
         // Read the contents of the zip file
-        let file = std::fs::File::open(file).unwrap();
-        let mut archive = zip::ZipArchive::new(file).unwrap();
+        let file = std::fs::File::open(file)?;
+        let mut archive = zip::ZipArchive::new(file)?;
 
         let mut index: Option<DictionaryIndex> = None;
         let mut kanji_banks = Vec::new();
@@ -42,7 +44,7 @@ impl YomitanDict {
         let mut term_meta_banks = Vec::new();
 
         for i in 0..archive.len() {
-            let file = archive.by_index(i).unwrap();
+            let file = archive.by_index(i)?;
             // Skip any non-JSON files
             if !file.is_file() || !file.name().ends_with(".json") {
                 continue;
@@ -50,7 +52,7 @@ impl YomitanDict {
 
             // Classify the file based on its name
             if file.name() == "index.json" {
-                index = Some(serde_json::from_reader(file).unwrap());
+                index = Some(serde_json::from_reader(file)?);
             } else if file.name().starts_with("kanji_bank") {
                 let kanji_bank: KanjiBank = serde_json::from_reader(file)?;
                 kanji_banks.push(kanji_bank);
@@ -710,6 +712,7 @@ where
     serializer.serialize_str(&s)
 }
 
+/// Replace unicode escape sequences with their actual characters
 fn replace_unicode_escapes(s: &str) -> String {
     // Match \uXXXX unicode escapes
     let re = regex::Regex::new(r"\\u([0-9a-fA-F]{4})").unwrap();

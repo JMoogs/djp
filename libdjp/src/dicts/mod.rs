@@ -7,6 +7,7 @@
 
 /// Module for formatting dictionary entries
 mod formatting;
+mod source;
 /// Module for handling dictionaries based on the Yomitan format
 mod yomitan;
 
@@ -24,6 +25,8 @@ use yomitan::{
 };
 
 pub use formatting::ToHtml;
+pub use source::SourceInfo;
+pub use source::Sourced;
 pub use yomitan::YomitanDict;
 
 /// Dictionary error type
@@ -127,9 +130,11 @@ impl From<u16> for SourceID {
 pub struct DictionaryMetadata {
     /// The creation time of the dictionary as a UNIX timestamp
     pub created: String,
+    /// The path to the dictionary directory
     pub path: PathBuf,
+    /// The dictionaries that make up this dictionary
     pub dictionaries: Vec<DictionarySourceInfo>,
-    pub last_source_id: u16,
+    last_source_id: u16,
 }
 
 impl DictionaryMetadata {
@@ -180,6 +185,20 @@ struct Index {
 }
 
 impl Dictionary {
+    /// Get the metadata of the dictionary
+    pub fn get_metadata(&self) -> &DictionaryMetadata {
+        &self.metadata
+    }
+
+    /// Get the names of the dictionaries in the collection
+    pub fn get_dictionary_names(&self) -> Vec<&str> {
+        self.metadata
+            .dictionaries
+            .iter()
+            .map(|x| x.title.as_ref())
+            .collect()
+    }
+
     /// Load a dictionary from the given path, or create a new one if it does not exist
     ///
     /// Errors if something exists at the path that is not a dictionary
@@ -581,8 +600,8 @@ impl Dictionary {
         Ok(())
     }
 
-    pub fn remove_yomitan(&mut self, source_id: SourceID) -> Result<(), DictionaryError> {
-        tracing::info!("Removing Yomitan dictionary with ID {}", source_id.0);
+    pub fn remove_dict(&mut self, source_id: SourceID) -> Result<(), DictionaryError> {
+        tracing::info!("Removing dictionary with ID {}", source_id.0);
 
         // Remove the source info
         self.metadata.dictionaries.retain(|x| x.id != source_id);
@@ -667,7 +686,7 @@ impl Dictionary {
             }
         });
 
-        tracing::info!("Removed Yomitan dictionary with ID {}", source_id.0);
+        tracing::info!("Removed dictionary with ID {}", source_id.0);
 
         self.rebuild_index();
 
@@ -813,7 +832,7 @@ impl Dictionary {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TagInfoInner {
+struct TagInfoInner {
     /// The name of the tag
     name: String,
     /// The category of the tag, e.g. "Frequency", "Heisig"
@@ -834,6 +853,7 @@ impl SledType for TagInfoInner {
     }
 }
 
+/// Information about a dictionary source
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DictionarySourceInfo {
     /// The ID of the source dictionary
@@ -1023,8 +1043,9 @@ impl SledType for KanjiInfoInner {
     }
 }
 
+/// An index of tag information
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TagInfoIndex {
+struct TagInfoIndex {
     tag_name: String,
     source_id: SourceID,
 }
@@ -1040,7 +1061,7 @@ impl SledType for TagInfoIndex {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TermInfoInner {
+struct TermInfoInner {
     term: String,
     definitions: Vec<SourcedInfo<TermDefinition>>,
     frequencies: Vec<SourcedInfo<u32>>,
@@ -1208,7 +1229,7 @@ struct PitchInfo {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Hash)]
-enum TermDefinition {
+pub enum TermDefinition {
     /// A simple string definition
     Simple(String),
     /// An image definition
@@ -1769,29 +1790,40 @@ struct DictImage {
     size_units: Option<String>,
 }
 
+/// Information about a kanji character
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Hash)]
 pub struct KanjiInfo {
+    /// The kanji character
     character: String,
+    /// The onyomi readings of the kanji
     onyomi: Vec<Reading>,
+    /// The kunyomi readings of the kanji
     kunyomi: Vec<Reading>,
+    /// The meanings of the kanji
     meanings: Vec<Meaning>,
+    /// Tags associated with the kanji
     tags: Vec<TagInfo>,
+    /// The frequencies of the kanji
     frequencies: Vec<Frequency>,
 }
 
 impl KanjiInfo {
+    /// Get the kanji character
     pub fn get_character(&self) -> &str {
         &self.character
     }
 
+    /// Get all onyomi readings of the kanji
     pub fn get_onyomi(&self) -> Vec<Reading> {
         self.onyomi.clone()
     }
 
+    /// Get all kunyomi readings of the kanji
     pub fn get_kunyomi(&self) -> Vec<Reading> {
         self.kunyomi.clone()
     }
 
+    /// Get all readings of the kanji, both onyomi and kunyomi
     pub fn get_readings(&self) -> Vec<Reading> {
         self.onyomi
             .iter()
@@ -1800,18 +1832,22 @@ impl KanjiInfo {
             .collect()
     }
 
+    /// Get all meanings of the kanji
     pub fn get_meanings(&self) -> Vec<Meaning> {
         self.meanings.clone()
     }
 
+    /// Get all tags associated with the kanji
     pub fn get_tags(&self) -> Vec<TagInfo> {
         self.tags.clone()
     }
 
+    /// Get all frequencies of the kanji
     pub fn get_frequencies(&self) -> Vec<Frequency> {
         self.frequencies.clone()
     }
 
+    /// Deduplicate the readings, meanings, tags, and frequencies
     fn dedup(&mut self) {
         self.onyomi.sort();
         self.onyomi.dedup();
@@ -1829,6 +1865,7 @@ impl KanjiInfo {
         self.frequencies.dedup();
     }
 
+    /// Create a `KanjiInfo` from the character and a dictionary to look up the info in
     fn from_dict(dict: &Dictionary, character: char) -> Option<Self> {
         let kanji_info_inner = dict.lookup_kanji_inner(character)?;
 
@@ -1914,47 +1951,64 @@ impl KanjiInfo {
     }
 }
 
+/// A term in the dictionary, containing various information about it
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Hash)]
 pub struct TermInfo {
+    /// The term itself
     term: String,
+    /// Possible readings for the term
     readings: Vec<Reading>,
+    /// Frequencies of the term
     frequencies: Vec<Frequency>,
+    /// Definitions of the term
     definitions: Vec<TermMeaning>,
+    /// Tags associated with the term
     tags: Vec<TagInfo>,
+    /// Deinflection rules for the term
     deinflection_rules: Vec<DeinflectionRule>,
+    /// Pitch information for the term
     pitch: Vec<Pitch>,
+    /// IPA transcriptions for the term
     ipa: Vec<Ipa>,
 }
 
 impl TermInfo {
+    /// Get the term as a string
     pub fn get_term(&self) -> &str {
         &self.term
     }
 
+    /// Get all readings of the term
     pub fn get_readings(&self) -> Vec<Reading> {
         self.readings.clone()
     }
 
+    /// Get all frequencies of the term
     pub fn get_frequencies(&self) -> Vec<Frequency> {
         self.frequencies.clone()
     }
 
+    /// Get all definitions of the term
     pub fn get_meanings(&self) -> Vec<TermMeaning> {
         self.definitions.clone()
     }
 
+    /// Get all tags associated with the term
     pub fn get_tags(&self) -> Vec<TagInfo> {
         self.tags.clone()
     }
 
+    /// Get all deinflection rules for the term
     pub fn get_deinflection_rules(&self) -> Vec<DeinflectionRule> {
         self.deinflection_rules.clone()
     }
 
+    /// Get all pitch information for the term
     pub fn get_pitch(&self) -> Vec<Pitch> {
         self.pitch.clone()
     }
 
+    /// Get all IPA transcriptions for the term
     pub fn get_ipa(&self) -> Vec<Ipa> {
         self.ipa.clone()
     }
@@ -2123,28 +2177,61 @@ impl TermInfo {
     }
 }
 
+/// IPA information for a term
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Hash)]
 pub struct Ipa {
+    /// The reading of the term this IPA is for
     reading: String,
+    /// The IPA transcription
     ipa: String,
     source: SourceInfo,
 }
 
+/// Pitch information for a term
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Hash)]
 pub struct Pitch {
+    /// The reading of the term this pitch is for
     reading: String,
-    source: SourceInfo,
+    /// The position of the downstep in the reading, 0 indicates no downstep
     downstep_position: u32,
+    /// The positions of devoiced sounds in the reading
     devoiced_sounds: Vec<u32>,
+    /// The positions of nasal sounds in the reading
     nasal_sounds: Vec<u32>,
+    source: SourceInfo,
 }
 
+impl Pitch {
+    /// Get the reading this pitch is for
+    pub fn get_reading(&self) -> &str {
+        &self.reading
+    }
+
+    /// Get the downstep position in the reading, 0 indicates no downstep
+    pub fn get_downstep_position(&self) -> u32 {
+        self.downstep_position
+    }
+
+    /// Get the positions of devoiced sounds in the reading
+    pub fn get_devoiced_sounds(&self) -> Vec<u32> {
+        self.devoiced_sounds.clone()
+    }
+
+    /// Get the positions of nasal sounds in the reading
+    pub fn get_nasal_sounds(&self) -> Vec<u32> {
+        self.nasal_sounds.clone()
+    }
+}
+
+/// A rule for deinflecting a term
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Hash)]
 pub struct DeinflectionRule {
-    rule: String,
+    /// The rule for deinflecting the term
+    pub rule: String,
     source: SourceInfo,
 }
 
+/// A meaning of a term, which may include a definition and tags
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Hash)]
 pub struct TermMeaning {
     definition: TermDefinition,
@@ -2152,40 +2239,67 @@ pub struct TermMeaning {
     tags: Vec<TagInfo>,
 }
 
+impl TermMeaning {
+    // TODO: Determine how to handle returning definitions - maybe only give options to return html
+    // or some other format?
+
+    // /// Get the definition of the term meaning
+    // pub fn get_definition(&self) -> &TermDefinition {
+    //     &self.definition
+    // }
+
+    /// Get the tags associated with the term meaning
+    pub fn get_tags(&self) -> Vec<TagInfo> {
+        self.tags.clone()
+    }
+}
+
+/// Information about a tag that can be applied to kanji or terms
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Hash)]
 pub struct TagInfo {
+    /// The name of the tag
     pub name: String,
+    /// The category of the tag, if any
     pub category: Option<String>,
+    /// The relevance of the tag, higher is more relevant
     pub relevance: i32,
+    /// A description of the tag, if any
     pub description: Option<String>,
 }
 
+/// A reading of a kanji character or term
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Hash)]
 pub struct Reading {
+    /// The reading
     pub reading: String,
-    pub source: SourceInfo,
+    source: SourceInfo,
 }
 
+/// Frequency information for a kanji character or term
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Frequency {
-    pub frequency: u32,
-    pub source: SourceInfo,
+    frequency: u32,
+    source: SourceInfo,
 }
 
+impl Frequency {
+    /// The frequency of the term or kanji. This may be rank based or count based depending on the
+    /// source.
+    pub fn get_frequency(&self) -> u32 {
+        self.frequency
+    }
+}
+
+/// The meaning of a kanji character or term
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Meaning {
+    /// The meaning
     pub meaning: String,
-    pub source: SourceInfo,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct SourceInfo {
-    pub title: String,
-    pub description: Option<String>,
+    source: SourceInfo,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct VocabStore(Vec<String>);
+struct VocabStore(Vec<String>);
 
 impl SledType for VocabStore {
     fn from_sled(value: &[u8]) -> Self {
@@ -2217,8 +2331,11 @@ impl DerefMut for VocabStore {
     }
 }
 
+/// Information about a kanji or term in the dictionary
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Hash)]
 pub enum Info {
+    /// Information about a kanji character
     Kanji(KanjiInfo),
+    /// Information about a term
     Term(TermInfo),
 }
