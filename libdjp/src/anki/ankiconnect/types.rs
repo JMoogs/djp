@@ -231,3 +231,121 @@ pub struct DeckStats {
     pub learn_count: i64,
     pub total_in_deck: i64,
 }
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct Model {
+    pub id: i64,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub model_type: i64,
+    #[serde(rename = "mod")]
+    pub model_mod: i64,
+    pub usn: i64,
+    pub sortf: i64,
+    // Type unknown
+    pub did: Option<i64>,
+    #[serde(rename = "tmpls")]
+    pub templates: Vec<ModelTemplate>,
+    #[serde(rename = "fields")]
+    pub flds: Vec<ModelField>,
+    pub css: String,
+    #[serde(rename = "latex_pre")]
+    pub latex_pre: String,
+    #[serde(rename = "latex_post")]
+    pub latex_post: String,
+    pub latexsvg: bool,
+    pub req: Vec<(i64, String, Vec<i64>)>,
+    #[serde(rename = "originalStockKind")]
+    pub original_stock_kind: i64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct ModelTemplate {
+    pub name: String,
+    pub ord: i64,
+    pub qfmt: String,
+    pub afmt: String,
+    pub bqfmt: String,
+    pub bafmt: String,
+    pub did: Option<i64>,
+    pub bfont: String,
+    pub bsize: i64,
+    pub id: i64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct ModelField {
+    pub name: String,
+    pub ord: i64,
+    pub sticky: bool,
+    pub rtl: bool,
+    pub font: String,
+    pub size: i64,
+    pub description: String,
+    #[serde(rename = "plainText")]
+    pub plain_text: bool,
+    pub collapsed: bool,
+    #[serde(rename = "excludeFromSearch")]
+    pub exclude_from_search: bool,
+    pub id: i64,
+    // Unknown type
+    pub tag: Option<i64>,
+    #[serde(rename = "preventDeletion")]
+    pub prevent_deletion: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct Font {
+    pub font: String,
+    pub size: i64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct ModelCreator {
+    #[serde(rename = "modelName")]
+    pub model_name: String,
+    #[serde(rename = "inOrderFields")]
+    pub in_order_fields: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub css: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "isCloze")]
+    pub is_cloze: Option<bool>,
+    #[serde(rename = "cardTemplates")]
+    pub card_templates: Vec<ModelTemplateCreator>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct ModelTemplateCreator {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "Name")]
+    pub name: Option<String>,
+    #[serde(rename = "Front")]
+    pub front: String,
+    #[serde(rename = "Back")]
+    pub back: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct ModelTemplateShort {
+    #[serde(rename = "Front")]
+    pub front: String,
+    #[serde(rename = "Back")]
+    pub back: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct ModelFindAndReplaceRequest {
+    #[serde(rename = "modelName")]
+    pub model_name: String,
+    #[serde(rename = "findText")]
+    pub find_text: String,
+    #[serde(rename = "replaceText")]
+    pub replacement_text: String,
+    #[serde(rename = "front")]
+    pub replace_front: bool,
+    #[serde(rename = "back")]
+    pub replace_back: bool,
+    #[serde(rename = "css")]
+    pub replace_css: bool,
+}

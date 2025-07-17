@@ -1,6 +1,2 @@
-libdjp/target
-libdjp/dict.sled
-libdjp/resources/Unzipped
-djpserver/target
 .envrc
 .direnv

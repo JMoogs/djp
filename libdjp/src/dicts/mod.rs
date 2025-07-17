@@ -1229,7 +1229,7 @@ struct PitchInfo {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Hash)]
-pub enum TermDefinition {
+enum TermDefinition {
     /// A simple string definition
     Simple(String),
     /// An image definition
@@ -2243,10 +2243,10 @@ impl TermMeaning {
     // TODO: Determine how to handle returning definitions - maybe only give options to return html
     // or some other format?
 
-    // /// Get the definition of the term meaning
-    // pub fn get_definition(&self) -> &TermDefinition {
-    //     &self.definition
-    // }
+    /// Get the definition as a html string
+    pub fn get_definition_html(&self) -> String {
+        self.definition.to_html()
+    }
 
     /// Get the tags associated with the term meaning
     pub fn get_tags(&self) -> Vec<TagInfo> {
