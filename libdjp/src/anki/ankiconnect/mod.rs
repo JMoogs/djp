@@ -8,7 +8,6 @@
 //! - [X] Model Actions
 //! - [ ] Note Actions
 //! - [ ] Statistic Actions
-use std::collections::HashMap;
 
 use reqwest::Client;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -18,7 +17,7 @@ pub mod card;
 pub mod deck;
 pub mod model;
 mod types;
-use types::{DeckConfig, DeckStats, NewNote, Note};
+use types::{NewNote, Note};
 
 type Result<T> = std::result::Result<T, AnkiConnectError>;
 

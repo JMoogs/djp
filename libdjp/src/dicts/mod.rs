@@ -43,6 +43,9 @@ pub enum DictionaryError {
 
     #[error("The path is invalid or does not exist")]
     InvalidPath,
+
+    #[error("Yomitan dictionary error: {0}")]
+    YomitanError(#[from] yomitan::DictError),
 }
 
 /// The type of frequency mode used in the dictionary
