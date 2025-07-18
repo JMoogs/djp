@@ -322,57 +322,61 @@ impl Dictionary {
     ///
     /// The reading may be in either kana or romaji. A mix of both is not supported, though a mix
     /// of hiragana and katakana is allowed
-    pub fn lookup_kanji_by_reading(&self, reading: &str) -> Option<Vec<KanjiInfo>> {
-        let reading = crate::utils::all_to_hiragana(reading)?;
-        let v = self
+    pub fn lookup_kanji_by_reading(&self, reading: &str) -> Vec<KanjiInfo> {
+        let Some(reading) = crate::utils::all_to_hiragana(reading) else {
+            return Vec::new();
+        };
+        let Some(v) = self
             .index
             .kanji_by_reading
             .get(reading)
             .unwrap()
-            .map(|x| VocabStore::from_sled(&x))?;
+            .map(|x| VocabStore::from_sled(&x))
+        else {
+            return Vec::new();
+        };
 
         // We know that we only have kanji characters in this vector so we can safely convert to
         // char
 
-        Some(
-            v.iter()
-                .map(|x| {
-                    x.chars()
-                        .next()
-                        .expect("We should have a single character vector at this point")
-                })
-                .map(|x| self.lookup_kanji(x))
-                .filter(Option::is_some)
-                .map(Option::unwrap)
-                .collect(),
-        )
+        v.iter()
+            .map(|x| {
+                x.chars()
+                    .next()
+                    .expect("We should have a single character vector at this point")
+            })
+            .map(|x| self.lookup_kanji(x))
+            .filter(Option::is_some)
+            .map(Option::unwrap)
+            .collect()
     }
 
     /// Lookup a kanji character by its meaning in English
-    pub fn lookup_kanji_by_meaning(&self, meaning: &str) -> Option<Vec<KanjiInfo>> {
+    pub fn lookup_kanji_by_meaning(&self, meaning: &str) -> Vec<KanjiInfo> {
         // TODO: Try to improve this by allowing for more flexible matching
-        let v = self
+        let Some(v) = self
             .index
             .kanji_by_meaning
             .get(meaning)
             .unwrap()
-            .map(|x| VocabStore::from_sled(&x))?;
+            .map(|x| VocabStore::from_sled(&x))
+        else {
+            return Vec::new();
+        };
 
         // We know that we only have kanji characters in this vector so we can safely convert to
         // char
 
-        Some(
-            v.iter()
-                .map(|x| {
-                    x.chars()
-                        .next()
-                        .expect("We should have a single character vector at this point")
-                })
-                .map(|x| self.lookup_kanji(x))
-                .filter(Option::is_some)
-                .map(Option::unwrap)
-                .collect(),
-        )
+        v.iter()
+            .map(|x| {
+                x.chars()
+                    .next()
+                    .expect("We should have a single character vector at this point")
+            })
+            .map(|x| self.lookup_kanji(x))
+            .filter(Option::is_some)
+            .map(Option::unwrap)
+            .collect()
     }
 
     /// Lookup a term in the dictionary
@@ -380,39 +384,43 @@ impl Dictionary {
         TermInfo::from_dict(self, term)
     }
 
-    pub fn lookup_term_by_reading(&self, term: &str) -> Option<Vec<TermInfo>> {
-        let term = crate::utils::all_to_hiragana(term)?;
-        let v = self
+    pub fn lookup_term_by_reading(&self, term: &str) -> Vec<TermInfo> {
+        let Some(term) = crate::utils::all_to_hiragana(term) else {
+            return Vec::new();
+        };
+        let Some(v) = self
             .index
             .terms_by_reading
             .get(term)
             .unwrap()
-            .map(|x| VocabStore::from_sled(&x))?;
+            .map(|x| VocabStore::from_sled(&x))
+        else {
+            return Vec::new();
+        };
 
-        Some(
-            v.iter()
-                .map(|x| self.lookup_term(&x))
-                .filter(Option::is_some)
-                .map(Option::unwrap)
-                .collect(),
-        )
+        v.iter()
+            .map(|x| self.lookup_term(&x))
+            .filter(Option::is_some)
+            .map(Option::unwrap)
+            .collect()
     }
 
-    pub fn lookup_term_by_meaning(&self, term: &str) -> Option<Vec<TermInfo>> {
-        let v = self
+    pub fn lookup_term_by_meaning(&self, term: &str) -> Vec<TermInfo> {
+        let Some(v) = self
             .index
             .terms_by_meaning
             .get(term)
             .unwrap()
-            .map(|x| VocabStore::from_sled(&x))?;
+            .map(|x| VocabStore::from_sled(&x))
+        else {
+            return Vec::new();
+        };
 
-        Some(
-            v.iter()
-                .map(|x| self.lookup_term(&x))
-                .filter(Option::is_some)
-                .map(Option::unwrap)
-                .collect(),
-        )
+        v.iter()
+            .map(|x| self.lookup_term(&x))
+            .filter(Option::is_some)
+            .map(Option::unwrap)
+            .collect()
     }
 
     /// Lookup source info in the dictionary
@@ -444,18 +452,27 @@ impl Dictionary {
         if let Some(term) = self.lookup_term(term) {
             res.push(Info::Term(term));
         }
-        if let Some(kanji) = self.lookup_kanji_by_reading(term) {
-            res.extend(kanji.into_iter().map(Info::Kanji));
-        }
-        if let Some(kanji) = self.lookup_kanji_by_meaning(term) {
-            res.extend(kanji.into_iter().map(Info::Kanji));
-        }
-        if let Some(term) = self.lookup_term_by_reading(term) {
-            res.extend(term.into_iter().map(Info::Term));
-        }
-        if let Some(term) = self.lookup_term_by_meaning(term) {
-            res.extend(term.into_iter().map(Info::Term));
-        }
+        res.extend(
+            self.lookup_kanji_by_reading(term)
+                .into_iter()
+                .map(Info::Kanji),
+        );
+        res.extend(
+            self.lookup_kanji_by_meaning(term)
+                .into_iter()
+                .map(Info::Kanji),
+        );
+        res.extend(
+            self.lookup_term_by_reading(term)
+                .into_iter()
+                .map(Info::Term),
+        );
+        res.extend(
+            self.lookup_term_by_meaning(term)
+                .into_iter()
+                .map(Info::Term),
+        );
+
         // Remove duplicates in place
         let mut seen = std::collections::HashSet::new();
         res.retain(|x| seen.insert(x.clone()));

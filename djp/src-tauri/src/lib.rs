@@ -3,7 +3,7 @@ mod dirs;
 
 use std::sync::Mutex;
 
-use libdjp::dicts::{DictionaryError, DictionaryMetadata};
+use libdjp::dicts::{DictionaryMetadata, Info, KanjiInfo, TermInfo};
 use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -28,7 +28,14 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_dictionary_metadata,
-            load_yomitan_dictionary
+            load_yomitan_dictionary,
+            lookup_kanji,
+            lookup_kanji_by_reading,
+            lookup_kanji_by_meaning,
+            lookup_term,
+            lookup_term_by_reading,
+            lookup_term_by_meaning,
+            lookup_all,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -60,4 +67,46 @@ fn load_yomitan_dictionary(
     dict.add_yomitan(yt_dict).map_err(|err| err.to_string())?;
     println!("Added Yomitan dictionary to the main dictionary");
     Ok(())
+}
+
+#[tauri::command]
+fn lookup_kanji(state: tauri::State<'_, AppState>, kanji: char) -> Option<KanjiInfo> {
+    let dict = state.dictionary.lock().unwrap();
+    dict.lookup_kanji(kanji)
+}
+
+#[tauri::command]
+fn lookup_kanji_by_reading(state: tauri::State<'_, AppState>, reading: String) -> Vec<KanjiInfo> {
+    let dict = state.dictionary.lock().unwrap();
+    dict.lookup_kanji_by_reading(&reading)
+}
+
+#[tauri::command]
+fn lookup_kanji_by_meaning(state: tauri::State<'_, AppState>, meaning: String) -> Vec<KanjiInfo> {
+    let dict = state.dictionary.lock().unwrap();
+    dict.lookup_kanji_by_meaning(&meaning)
+}
+
+#[tauri::command]
+fn lookup_term(state: tauri::State<'_, AppState>, term: String) -> Option<TermInfo> {
+    let dict = state.dictionary.lock().unwrap();
+    dict.lookup_term(&term)
+}
+
+#[tauri::command]
+fn lookup_term_by_reading(state: tauri::State<'_, AppState>, reading: String) -> Vec<TermInfo> {
+    let dict = state.dictionary.lock().unwrap();
+    dict.lookup_term_by_reading(&reading)
+}
+
+#[tauri::command]
+fn lookup_term_by_meaning(state: tauri::State<'_, AppState>, meaning: String) -> Vec<TermInfo> {
+    let dict = state.dictionary.lock().unwrap();
+    dict.lookup_term_by_meaning(&meaning)
+}
+
+#[tauri::command]
+fn lookup_all(state: tauri::State<'_, AppState>, term: String) -> Vec<Info> {
+    let dict = state.dictionary.lock().unwrap();
+    dict.lookup_all(&term)
 }
