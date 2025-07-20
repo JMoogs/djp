@@ -7,3 +7,31 @@ export const getDictionaryMetadata = () => {
 export const loadYomitanDictionary = (path: String) => {
   return invoke("load_yomitan_dictionary", { dictionaryPath: path });
 }
+
+export function lookupKanji(kanji: string): Promise<KanjiInfo> {
+  return invoke("lookup_kanji", { kanji: kanji });
+}
+
+export function lookupKanjiByReading(reading: string): Promise<KanjiInfo[]> {
+  return invoke("lookup_kanji_by_reading", { reading: reading });
+}
+
+export const lookupKanjiByMeaning = (meaning: string): Promise<KanjiInfo[]> => {
+  return invoke("lookup_kanji_by_meaning", { meaning: meaning });
+}
+
+export const lookupTerm = (term: string) => {
+  return invoke("lookup_term", { term: term });
+}
+
+export const lookupTermByReading = (reading: string) => {
+  return invoke("lookup_term_by_reading", { reading: reading });
+}
+
+export const lookupTermByMeaning = (meaning: string) => {
+  return invoke("lookup_term_by_meaning", { meaning: meaning });
+}
+
+export const lookupAll = (term: string) => {
+  return invoke("lookup_all", { term: term });
+}

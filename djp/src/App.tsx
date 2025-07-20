@@ -2,6 +2,7 @@ import { useState } from "react";
 import DictionarySetup from "./DictionarySetup";
 import Sidebar from "./Sidebar";
 import Lookup from "./Lookup";
+import Debug from "./Debug";
 
 function App() {
 
@@ -15,6 +16,7 @@ function App() {
       <div className="flex-grow overflow-auto">
         {currentScreen === "dictionarySetup" ? <DictionarySetup /> : null}
         {currentScreen === "lookup" ? <Lookup /> : null}
+        {currentScreen === "debug" ? <Debug /> : null}
       </div>
     </div>
   )
