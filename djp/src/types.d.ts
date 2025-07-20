@@ -11,6 +11,22 @@ interface Reading {
   source: Source;
 }
 
+interface DictionaryMetadata {
+  created: string,
+  path: string,
+  dictionaries: DictionaryInfo[];
+  last_source_id: number;
+}
+
+interface DictionaryInfo {
+  id: number;
+  title: string;
+  revision: string;
+  author: string;
+  description: string | null;
+  frequency_mode: string | null;
+}
+
 // The meaning of a term
 interface Meaning {
   meaning: string;

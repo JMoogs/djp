@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
-export const getDictionaryMetadata = () => {
+export const getDictionaryMetadata = (): Promise<DictionaryMetadata> => {
   return invoke("get_dictionary_metadata");
 }
 
