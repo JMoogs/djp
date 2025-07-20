@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { formatKanjiForDisplay } from './helpers';
+import { formatKanjiForDisplay, isSingleCJKCharacter } from './helpers';
 import { lookupKanji, lookupKanjiByMeaning, lookupKanjiByReading } from './ffi';
 
 export default function Lookup() {
@@ -19,11 +19,8 @@ export default function Lookup() {
 
     let fetchedKanji: KanjiInfo[] = [];
 
-    // Check if the term is a single CJK character
-    const isSingleCJKChar = term.length === 1 && term.match(/[\u3000-\u303F\u3040-\u309F\u30A0-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/);
-
     try {
-      if (isSingleCJKChar) {
+      if (isSingleCJKCharacter(term)) {
         // Attempt lookup_kanji for a single CJK character
         // If we had a single CJK character that returned a result, that means we must have had a kanji character, so there's no need to check by reading or meaning
         const result = await lookupKanji(term);
@@ -82,11 +79,11 @@ export default function Lookup() {
         </p>
 
         <div className="form-control w-full max-w-2xl">
-          <label className="input-group input-group-lg shadow-xl rounded-box">
+          <label className="input-group input-group-lg shadow-xl rounded-box w-full flex">
             <input
               type="text"
               placeholder="Type in Japanese, Romaji, or English..."
-              className="input input-bordered input-lg w-full bg-base-300 text-base-content placeholder-base-content placeholder-opacity-60 focus:outline-none focus:border-primary"
+              className="input input-bordered input-lg bg-base-300 text-base-content placeholder-base-content placeholder-opacity-60 focus:outline-none focus:border-primary flex-grow"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               onKeyDown={(e) => {
@@ -95,7 +92,7 @@ export default function Lookup() {
                 }
               }}
             />
-            <button className="btn btn-primary btn-lg px-6" onClick={handleSearch}>
+            <button className="btn btn-primary btn-lg px-6 flex-none" onClick={handleSearch}>
               Search
             </button>
           </label>
@@ -131,46 +128,14 @@ export default function Lookup() {
           {activeTab === 'kanji' && (
             <div className="space-y-4">
               {kanjiResults.length > 0 ? (
-                kanjiResults.map((sourceGroup) => (
-                  <div key={sourceGroup.source.source_id} className="bg-base-100 p-4 rounded-md shadow-md border border-base-300">
-                    <h2 className="text-2xl font-bold text-secondary mb-2">
-                      {sourceGroup.character}
-                    </h2>
-                    {sourceGroup.onyomi.length > 0 && (
-                      <p className="text-base text-base-content">
-                        <strong className="text-primary">On'yomi:</strong> {sourceGroup.onyomi.join(', ')}
-                      </p>
-                    )}
-                    {sourceGroup.kunyomi.length > 0 && (
-                      <p className="text-base text-base-content mt-1">
-                        <strong className="text-primary">Kun'yomi:</strong> {sourceGroup.kunyomi.join(', ')}
-                      </p>
-                    )}
-                    {sourceGroup.meanings.length > 0 && (
-                      <p className="text-base text-base-content mt-1">
-                        <strong className="text-primary">Meaning(s):</strong> {sourceGroup.meanings.join('; ')}
-                      </p>
-                    )}
-                    {sourceGroup.tags.length > 0 && (
-                      <div className="flex flex-wrap gap-2">
-                        {sourceGroup.tags.map((tag, tagIndex) => (
-                          <div key={tagIndex} className="tooltip tooltip-bottom" data-tip={tag.description}>
-                            <span className="badge badge-accent badge-outline cursor-help text-xs">
-                              {tag.name}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                    <p className="text-sm text-base-content text-opacity-70 mb-2">Source: {sourceGroup.source.title}</p>
-
-                  </div>
+                kanjiResults.map((kanji) => (
+                  <KanjiCard key={kanji.source.source_id} kanji={kanji} />
                 ))
               ) : (
                 <div className="flex flex-col items-center justify-center h-full text-base-content text-opacity-70 py-8">
-                  <p className="text-xl mb-3">No Kanji results found for "{searchTerm}".</p>
+                  <p className="text-xl mb-3">No Kanji found for "{searchTerm}".</p>
                   <p className="text-base text-center">
-                    Try a different search term (e.g., "日" for a sample).
+                    Try a different search term (e.g. "日").
                   </p>
                 </div>
               )}
@@ -183,16 +148,16 @@ export default function Lookup() {
               {vocabResults.length > 0 ? (
                 vocabResults.map((result, index) => (
                   <div
-                    key={index} // Using index as key is okay if results are stable, otherwise use a unique ID
+                    key={index}
                     className="bg-base-100 p-4 rounded-md shadow-md border border-base-300"
                     dangerouslySetInnerHTML={{ __html: result }}
                   />
                 ))
               ) : (
                 <div className="flex flex-col items-center justify-center h-full text-base-content text-opacity-70 py-8">
-                  <p className="text-xl mb-3">No Vocabulary results found for "{searchTerm}".</p>
+                  <p className="text-xl mb-3">No results found for "{searchTerm}".</p>
                   <p className="text-base text-center">
-                    Try a different search term (e.g., "vocab" for a sample).
+                    Try a different search term (e.g. "日本語").
                   </p>
                 </div>
               )}
@@ -203,3 +168,46 @@ export default function Lookup() {
     </div>
   );
 }
+
+const KanjiCard: React.FC<KanjiCardProps> = ({ kanji }) => {
+  return (
+    <div className="bg-base-100 p-4 rounded-md shadow-md border border-base-300">
+      <h2 className="text-2xl font-bold text-secondary mb-2">
+        {kanji.character}
+      </h2>
+      {kanji.onyomi.length > 0 && (
+        <p className="text-base text-base-content">
+          <strong className="text-primary">On'yomi:</strong> {kanji.onyomi.join(', ')}
+        </p>
+      )}
+      {kanji.kunyomi.length > 0 && (
+        <p className="text-base text-base-content mt-1">
+          <strong className="text-primary">Kun'yomi:</strong> {kanji.kunyomi.join(', ')}
+        </p>
+      )}
+      {kanji.meanings.length > 0 && (
+        <p className="text-base text-base-content mt-1">
+          <strong className="text-primary">Meaning(s):</strong> {kanji.meanings.join('; ')}
+        </p>
+      )}
+      {kanji.tags.length > 0 &&
+        <KanjiTags tags={kanji.tags} />
+      }
+      <p className="text-sm text-base-content text-opacity-70 mt-2">Source: {kanji.source.title}</p>
+    </div>
+  );
+};
+
+const KanjiTags: React.FC<{ tags: Tag[] }> = ({ tags }) => {
+  return (
+    <div className="flex flex-wrap gap-2 mt-2">
+      {tags.map((tag, tagIndex) => (
+        <div key={tagIndex} className="tooltip tooltip-right" data-tip={tag.description}>
+          <span className="badge badge-accent badge-outline cursor-help text-xs">
+            {tag.name}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+};

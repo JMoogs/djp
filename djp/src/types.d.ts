@@ -46,3 +46,6 @@ interface FormattedKanjiSource {
   tags: Tag[]
 }
 
+interface KanjiCardProps {
+  kanji: FormattedKanjiSource;
+}
