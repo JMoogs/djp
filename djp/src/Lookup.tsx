@@ -48,17 +48,6 @@ export default function Lookup() {
         setKanjiResults([]);
       }
 
-      // // Simulate Vocabulary results (arbitrary HTML)
-      // // Make this conditional or always return something for testing
-      // if (term.includes('vocab')) { // Example: search "test vocab" to get results
-      //   setVocabResults([
-      //     `<div><h3 class="text-xl font-semibold text-secondary mb-1">単語: ${term}</h3><p class="text-lg text-base-content">This is a <strong>vocabulary</strong> entry with <em>mixed</em> HTML.</p><ul class="list-disc list-inside"><li><span class="font-bold">Definition 1:</span> First meaning.</li><li><span class="font-bold">Definition 2:</span> Second meaning.</li></ul></div>`,
-      //     `<div><h3 class="text-xl font-semibold text-secondary mb-1">例文: ${term} in a Sentence</h3><p class="text-lg text-base-content">彼は毎日<strong class="text-accent">${term}</strong>を勉強しています。</p></div>`,
-      //   ]);
-      // } else {
-      //   setVocabResults([]);
-      // }
-
       // Term lookup
       const result = await lookupTerm(term);
       const byReading = await lookupTermByReading(term);
@@ -249,12 +238,10 @@ const TermFrequencies: React.FC<TermFrequenciesProps> = ({ frequencies }) => {
 
   return (
     <div className="flex flex-wrap gap-2 mt-2">
-      {frequencies.map((freq, index) => (
-        <div key={index} className="tooltip tooltip-bottom" data-tip={freq.source.title}>
-          <span className="badge badge-base-content badge-outline cursor-help text-xs">
-            Freq: {freq.frequency}
-          </span>
-        </div>
+      {frequencies.map((freq) => (
+        <span className="badge badge-base-content badge-outline cursor-help text-xs">
+          {freq.source.title}: {freq.frequency}
+        </span>
       ))}
     </div>
   );
