@@ -97,7 +97,7 @@ impl From<u64> for ID {
 }
 
 /// An ID that is unique to a source, used to identify the source of a piece of information
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord)]
 pub struct SourceID(u16);
 
 impl SourceID {
@@ -367,7 +367,8 @@ impl Dictionary {
         // We know that we only have kanji characters in this vector so we can safely convert to
         // char
 
-        v.iter()
+        let results: Vec<KanjiInfo> = v
+            .iter()
             .map(|x| {
                 x.chars()
                     .next()
@@ -376,6 +377,14 @@ impl Dictionary {
             .map(|x| self.lookup_kanji(x))
             .filter(Option::is_some)
             .map(Option::unwrap)
+            .collect();
+
+        // For some reason this function can return multiple of the same entry so we need to
+        // deduplicate
+        let mut seen = std::collections::HashSet::new();
+        results
+            .into_iter()
+            .filter(|x| seen.insert(x.clone()))
             .collect()
     }
 
@@ -429,6 +438,7 @@ impl Dictionary {
         Some(SourceInfo {
             title: inf.title.clone(),
             description: inf.description.clone(),
+            source_id: id,
         })
     }
 
@@ -1940,6 +1950,9 @@ impl KanjiInfo {
                     category: tag_info.category.clone(),
                     relevance: tag_info.relevance,
                     description: tag_info.description.clone(),
+                    source: dict
+                        .lookup_source_info(x.source_id)
+                        .expect("source must exist here"),
                 }
             })
             .collect();
@@ -2099,6 +2112,9 @@ impl TermInfo {
                     category: tag_info.category.clone(),
                     relevance: tag_info.relevance,
                     description: tag_info.description.clone(),
+                    source: dict
+                        .lookup_source_info(x.source_id)
+                        .expect("source must exist here"),
                 }
             })
             .collect();
@@ -2174,6 +2190,9 @@ impl TermInfo {
                             category: tag_info.category.clone(),
                             relevance: tag_info.relevance,
                             description: tag_info.description.clone(),
+                            source: dict
+                                .lookup_source_info(y.source_id)
+                                .expect("source must exist here"),
                         }
                     })
                     .collect(),
@@ -2285,6 +2304,8 @@ pub struct TagInfo {
     pub relevance: i32,
     /// A description of the tag, if any
     pub description: Option<String>,
+    /// The source of the tag information
+    source: SourceInfo,
 }
 
 /// A reading of a kanji character or term
