@@ -3,6 +3,11 @@ use std::{
     sync::LazyLock,
 };
 
+/// Check if a character is a CJK ideograph
+pub fn is_cjk_ideograph(c: char) -> bool {
+    c >= '\u{4E00}' && c <= '\u{9FFF}'
+}
+
 pub fn is_hiragana(c: char) -> bool {
     ('\u{3040}'..='\u{309F}').contains(&c)
 }
@@ -13,6 +18,10 @@ pub fn is_katakana(c: char) -> bool {
 
 pub fn is_kana(c: char) -> bool {
     is_hiragana(c) || is_katakana(c)
+}
+
+pub fn is_kana_str(s: &str) -> bool {
+    s.chars().all(is_kana)
 }
 
 static KATAKANA_TO_HIRAGANA: LazyLock<HashMap<char, char>> =

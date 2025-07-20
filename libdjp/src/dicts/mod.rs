@@ -458,44 +458,52 @@ impl Dictionary {
 
     /// Lookup as a kanji or term and return any matches
     ///
-    /// This function will try every possible lookup method and return any matches
+    /// This function will only try finding matches by reading or meaning if an exact match isn't
+    /// found for the term.
     pub fn lookup_all(&self, term: &str) -> Vec<Info> {
         let mut res = Vec::new();
 
-        // If the term is a single characer, try a kanji lookup
-        if term.len() == 1 {
-            if let Some(kanji) = self.lookup_kanji(
-                term.chars()
-                    .next()
-                    .expect("Term has a length of 1 so it must have a character"),
-            ) {
-                res.push(Info::Kanji(kanji));
+        // First do kanji lookups
+
+        // If we have a single character, and it's not a kana character, we only need to check by
+        // kanji
+        if term.len() == 1 && crate::utils::is_cjk_ideograph(term.chars().next().unwrap()) {
+            if let Some(c) = self
+                .lookup_kanji(term.chars().next().unwrap())
+                .map(Info::Kanji)
+            {
+                res.push(c);
+            }
+        } else {
+            let reading = self.lookup_kanji_by_reading(term);
+            if !reading.is_empty() {
+                res.extend(reading.into_iter().map(Info::Kanji));
+            }
+            // If we had kana then don't bother trying meaning
+            if !crate::utils::is_kana_str(term) {
+                let meaning = self.lookup_kanji_by_meaning(term);
+                if !meaning.is_empty() {
+                    res.extend(meaning.into_iter().map(Info::Kanji));
+                }
             }
         }
 
+        // If we find an exact match for the search, stop there
         if let Some(term) = self.lookup_term(term) {
             res.push(Info::Term(term));
+        } else {
+            let reading = self.lookup_term_by_reading(term);
+            if !reading.is_empty() {
+                res.extend(reading.into_iter().map(Info::Term));
+            }
+            // If we had kana then don't bother trying meaning again
+            if !crate::utils::is_kana_str(term) {
+                let meaning = self.lookup_term_by_meaning(term);
+                if !meaning.is_empty() {
+                    res.extend(meaning.into_iter().map(Info::Term));
+                }
+            }
         }
-        res.extend(
-            self.lookup_kanji_by_reading(term)
-                .into_iter()
-                .map(Info::Kanji),
-        );
-        res.extend(
-            self.lookup_kanji_by_meaning(term)
-                .into_iter()
-                .map(Info::Kanji),
-        );
-        res.extend(
-            self.lookup_term_by_reading(term)
-                .into_iter()
-                .map(Info::Term),
-        );
-        res.extend(
-            self.lookup_term_by_meaning(term)
-                .into_iter()
-                .map(Info::Term),
-        );
 
         // Remove duplicates in place
         let mut seen = std::collections::HashSet::new();
@@ -745,6 +753,7 @@ impl Dictionary {
             .cloned()
     }
 
+    /// Update the indexes for the dictionary
     fn update_index(&mut self) {
         self.kanji.iter().for_each(|x| {
             if let Ok((character, details)) = x {
@@ -780,13 +789,14 @@ impl Dictionary {
                     });
 
                 details.meanings.iter().for_each(|meaning| {
-                    let r = self.index.kanji_by_meaning.get(&meaning.info).unwrap();
+                    let prepared_meaning = prepare_for_indexing(&meaning.info);
+                    let r = self.index.kanji_by_meaning.get(&prepared_meaning).unwrap();
                     match r {
                         None => {
                             self.index
                                 .kanji_by_meaning
                                 .insert(
-                                    meaning.info.clone(),
+                                    prepared_meaning.clone(),
                                     VocabStore::from(vec![character.clone()]).to_sled(),
                                 )
                                 .unwrap();
@@ -796,7 +806,7 @@ impl Dictionary {
                             v.push(character.clone());
                             self.index
                                 .kanji_by_meaning
-                                .insert(meaning.info.clone(), v.to_sled())
+                                .insert(prepared_meaning.clone(), v.to_sled())
                                 .unwrap();
                         }
                     }
@@ -839,13 +849,14 @@ impl Dictionary {
 
                 details.definitions.iter().for_each(|definition| {
                     if let TermDefinition::Simple(s) = &definition.info {
-                        let r = self.index.terms_by_meaning.get(&s).unwrap();
+                        let prepared_meaning = prepare_for_indexing(s);
+                        let r = self.index.terms_by_meaning.get(&prepared_meaning).unwrap();
                         match r {
                             None => {
                                 self.index
                                     .terms_by_meaning
                                     .insert(
-                                        s.clone(),
+                                        prepared_meaning,
                                         VocabStore::from(vec![term.clone()]).to_sled(),
                                     )
                                     .unwrap();
@@ -855,7 +866,7 @@ impl Dictionary {
                                 v.push(term.clone());
                                 self.index
                                     .terms_by_meaning
-                                    .insert(s.clone(), v.to_sled())
+                                    .insert(prepared_meaning, v.to_sled())
                                     .unwrap();
                             }
                         }
@@ -865,7 +876,11 @@ impl Dictionary {
         })
     }
 
-    fn rebuild_index(&mut self) {
+    /// Rebuild the indexes for the dictionary
+    ///
+    /// This function normally should not be needed, as the indexes are updated whenever a new
+    /// dictionary is added or removed.
+    pub fn rebuild_index(&mut self) {
         self.index.kanji_by_reading.clear().unwrap();
         self.index.kanji_by_meaning.clear().unwrap();
         self.index.terms_by_reading.clear().unwrap();
@@ -913,19 +928,6 @@ pub struct DictionarySourceInfo {
     /// The frequency mode of the source dictionary
     pub frequency_mode: Option<FrequencyMode>,
 }
-
-// impl From<yomitan::DictionaryIndex> for DictionarySourceInfo {
-//     fn from(index: yomitan::DictionaryIndex) -> Self {
-//         DictionarySourceInfo {
-//             id: SourceID::new(),
-//             title: index.title,
-//             revision: index.revision,
-//             author: index.author,
-//             description: index.description,
-//             frequency_mode: index.frequency_mode,
-//         }
-//     }
-// }
 
 impl yomitan::DictionaryIndex {
     /// Convert a Yomitan dictionary index to a DictionarySourceInfo
@@ -2393,4 +2395,15 @@ pub enum Info {
     Kanji(KanjiInfo),
     /// Information about a term
     Term(TermInfo),
+}
+
+/// Prepares a string for indexing by removing unnecessary characters and formatting
+fn prepare_for_indexing(input: &str) -> String {
+    // Remove any whitespace characters, punctuation, and convert to lowercase
+    input
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .filter(|c| !c.is_ascii_punctuation())
+        .collect::<String>()
+        .to_ascii_lowercase()
 }

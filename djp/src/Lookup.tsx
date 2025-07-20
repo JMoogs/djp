@@ -172,7 +172,7 @@ export default function Lookup() {
 
 const KanjiCard: React.FC<KanjiCardProps> = ({ kanji }) => {
   return (
-    <div className="bg-base-100 p-4 rounded-md shadow-md border border-base-300">
+    <div className="bg-base-100 p-4 rounded-md border border-base-300">
       <h2 className="text-2xl font-bold text-secondary mb-2">
         {kanji.character}
       </h2>
@@ -201,7 +201,7 @@ const KanjiCard: React.FC<KanjiCardProps> = ({ kanji }) => {
 
 const TermCard: React.FC<TermCardProps> = ({ term }) => {
   return (
-    <div className="bg-base-100 p-4 rounded-md shadow-md border border-base-300">
+    <div className="bg-base-100 p-4 rounded-md border border-base-300">
       <h2 className="text-2xl font-bold text-secondary mb-2">
         {term.term}
       </h2>
@@ -213,7 +213,7 @@ const TermCard: React.FC<TermCardProps> = ({ term }) => {
       {term.html_definitions.length > 0 && (
         <div className="text-base text-base-content mt-1">
           <strong className="text-primary">Definition(s):</strong>
-          <div className="card bg-base-200 p-3 mt-2 shadow-sm border border-base-300 definition-card">
+          <div className="card bg-base-200 p-3 mt-2 border border-base-300 definition-card">
             {term.html_definitions.map((htmlString, index) => (
               <div key={index} dangerouslySetInnerHTML={{ __html: htmlString }} className={index > 0 ? 'mt-2 pt-2 border-t border-base-300' : ''} />
             ))}
