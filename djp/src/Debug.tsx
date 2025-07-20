@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import { lookupTerm } from "./ffi";
-import { formatTermForDisplay } from "./helpers";
+import { lookupAll, rebuildDictionaryIndex } from "./ffi";
 
 export default function Debug() {
 
@@ -8,20 +7,29 @@ export default function Debug() {
   const [kanjiData, setKanjiData] = useState<any>(null);
 
   const loadKanji = () => {
-    lookupTerm("日本語").then((data) => {
+    lookupAll("語").then((data) => {
       console.log("Kanji data loaded:", data);
-      formatTermForDisplay(data).then((formattedData) => {
-        console.log("Formatted Kanji data:", formattedData);
-        setKanjiData(formattedData);
-      });
+      setKanjiData(data);
     }).catch((error) => {
-      console.error("Error loading kanji data:", error);
+      console.log("Error loading kanji data:", error);
     })
   }
 
   useEffect(() => {
     loadKanji();
   }, []);
+
+  const rebuildIndex = () => {
+    // This function can be used to trigger a rebuild of the dictionary index
+    // It can be called from a button or other UI element
+    console.log("Rebuilding index...");
+    // Call the appropriate function to rebuild the index
+    rebuildDictionaryIndex().then(() => {
+      console.log("Index rebuilt successfully");
+    }).catch((error) => {
+      console.error("Error rebuilding index:", error);
+    });
+  }
 
 
   return (
@@ -30,6 +38,8 @@ export default function Debug() {
       <pre className="bg-neutral-focus text-base-content p-4 rounded-md overflow-auto max-h-96 text-sm custom-scrollbar"> {/* DaisyUI colors for code block */}
         {JSON.stringify(kanjiData, null, 2)}
       </pre>
+
+      <button className="btn btn-primary mt-4" onClick={() => rebuildIndex()}>Rebuild Index</button>
     </>
   )
 }

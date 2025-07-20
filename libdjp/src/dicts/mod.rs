@@ -353,7 +353,7 @@ impl Dictionary {
 
     /// Lookup a kanji character by its meaning in English
     pub fn lookup_kanji_by_meaning(&self, meaning: &str) -> Vec<KanjiInfo> {
-        // TODO: Try to improve this by allowing for more flexible matching
+        let meaning = prepare_for_indexing(meaning);
         let Some(v) = self
             .index
             .kanji_by_meaning
@@ -422,6 +422,7 @@ impl Dictionary {
     }
 
     pub fn lookup_term_by_meaning(&self, term: &str) -> Vec<TermInfo> {
+        let term = prepare_for_indexing(term);
         let Some(v) = self
             .index
             .terms_by_meaning
@@ -459,7 +460,7 @@ impl Dictionary {
     /// Lookup as a kanji or term and return any matches
     ///
     /// This function will only try finding matches by reading or meaning if an exact match isn't
-    /// found for the term.
+    /// found for the search. An exception is made for term searches where the search was kana only
     pub fn lookup_all(&self, term: &str) -> Vec<Info> {
         let mut res = Vec::new();
 
@@ -467,7 +468,9 @@ impl Dictionary {
 
         // If we have a single character, and it's not a kana character, we only need to check by
         // kanji
-        if term.len() == 1 && crate::utils::is_cjk_ideograph(term.chars().next().unwrap()) {
+        // NOTE: Use chars().count() since we're dealing with CJK characters
+        if term.chars().count() == 1 && crate::utils::is_cjk_ideograph(term.chars().next().unwrap())
+        {
             if let Some(c) = self
                 .lookup_kanji(term.chars().next().unwrap())
                 .map(Info::Kanji)
@@ -488,10 +491,14 @@ impl Dictionary {
             }
         }
 
-        // If we find an exact match for the search, stop there
-        if let Some(term) = self.lookup_term(term) {
-            res.push(Info::Term(term));
+        // If we find an exact match for the search and we didn't just search kana then stop there
+        if self.lookup_term(term).is_some() && !crate::utils::is_kana_str(term) {
+            res.push(Info::Term(self.lookup_term(term).unwrap()));
         } else {
+            if let Some(c) = self.lookup_term(term) {
+                res.push(Info::Term(c));
+            }
+
             let reading = self.lookup_term_by_reading(term);
             if !reading.is_empty() {
                 res.extend(reading.into_iter().map(Info::Term));

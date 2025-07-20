@@ -32,10 +32,14 @@ export const lookupTermByMeaning = (meaning: string): Promise<TermInfo[]> => {
   return invoke("lookup_term_by_meaning", { meaning: meaning });
 }
 
-export const lookupAll = (term: string) => {
+export const lookupAll = (term: string): Promise<TermOrKanji[]> => {
   return invoke("lookup_all", { term: term });
 }
 
 export const getTermHtml = (term: TermInfo): Promise<[Source, string][]> => {
   return invoke("get_term_html", { term: term });
+}
+
+export const rebuildDictionaryIndex = () => {
+  return invoke("rebuild_dictionary_index");
 }

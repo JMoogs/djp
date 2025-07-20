@@ -37,6 +37,7 @@ pub fn run() {
             lookup_term_by_meaning,
             lookup_all,
             get_term_html,
+            rebuild_dictionary_index,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -118,4 +119,10 @@ fn get_term_html(term: TermInfo) -> Vec<(SourceInfo, String)> {
         .into_iter()
         .map(|meaning| (meaning.get_source().clone(), meaning.to_html()))
         .collect()
+}
+
+#[tauri::command]
+fn rebuild_dictionary_index(state: tauri::State<'_, AppState>) -> () {
+    let mut dict = state.dictionary.lock().unwrap();
+    dict.rebuild_index();
 }

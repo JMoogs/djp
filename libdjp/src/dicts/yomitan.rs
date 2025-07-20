@@ -465,26 +465,38 @@ pub(crate) struct Style {
     pub(crate) font_weight: String,
     #[serde(default = "serde_return_medium")]
     pub(crate) font_size: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) color: Option<String>,
     /// This is marked as required in the schema but is not provided in the example
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) background: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) background_color: Option<String>,
     #[serde(default)]
     pub(crate) text_decoration_line: DecorationLine,
     #[serde(default = "serde_return_solid")]
     pub(crate) text_decoration_style: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) text_decoration_color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) border_color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) border_style: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) border_width: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) border_radius: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) clip_path: Option<String>,
     #[serde(default = "serde_return_baseline")]
     pub(crate) vertical_align: String,
     #[serde(default = "serde_return_start")]
     pub(crate) text_align: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) text_emphasis: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) text_shadow: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) margin: Option<String>,
     #[serde(default)]
     pub(crate) margin_top: Option<NumberOrString>,
@@ -494,10 +506,15 @@ pub(crate) struct Style {
     pub(crate) margin_bottom: Option<NumberOrString>,
     #[serde(default)]
     pub(crate) margin_left: Option<NumberOrString>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) padding: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) padding_top: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) padding_right: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) padding_bottom: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) padding_left: Option<String>,
     #[serde(default = "serde_return_normal")]
     pub(crate) word_break: String,

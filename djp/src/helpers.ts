@@ -118,6 +118,3 @@ export const formatTermForDisplay = async (termData: TermInfo): Promise<Formatte
   return Object.values(groupedBySource);
 };
 
-export const isSingleCJKCharacter = (str: string): boolean => {
-  return str.length === 1 && /[\u3000-\u303F\u3040-\u309F\u30A0-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/.test(str);
-};

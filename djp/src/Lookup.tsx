@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { formatKanjiForDisplay, formatTermForDisplay, isSingleCJKCharacter } from './helpers';
-import { lookupKanji, lookupKanjiByMeaning, lookupKanjiByReading, lookupTerm, lookupTermByMeaning, lookupTermByReading } from './ffi';
+import { formatKanjiForDisplay, formatTermForDisplay } from './helpers';
+import { lookupAll } from './ffi';
 
 export default function Lookup() {
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [kanjiResults, setKanjiResults] = useState<FormattedKanjiSource[]>([]);
   const [vocabResults, setVocabResults] = useState<FormattedTermSource[]>([]);
-  const [activeTab, setActiveTab] = useState<'kanji' | 'vocab'>('kanji');
+  const [activeTab, setActiveTab] = useState<'kanji' | 'vocab'>('vocab');
   const [hasSearched, setHasSearched] = useState<boolean>(false); // Tracks if any search has been performed
 
   const handleSearch = async () => {
@@ -21,38 +21,21 @@ export default function Lookup() {
     let fetchedTerms: TermInfo[] = [];
 
     try {
-      if (isSingleCJKCharacter(term)) {
-        // Attempt lookup_kanji for a single CJK character
-        // If we had a single CJK character that returned a result, that means we must have had a kanji character, so there's no need to check by reading or meaning
-        const result = await lookupKanji(term);
-        if (result) {
-          fetchedKanji = [result];
-        } else {
-          // If lookup_kanji fails, try by reading and meaning
-          const byReading = await lookupKanjiByReading(term);
-          const byMeaning = await lookupKanjiByMeaning(term);
-          fetchedKanji = [...byReading, ...byMeaning];
-        }
-      } else {
-        // For multiple characters or non-CJK, we can skip the single character check
-        const byReading = await lookupKanjiByReading(term);
-        const byMeaning = await lookupKanjiByMeaning(term);
-        fetchedKanji = [...byReading, ...byMeaning];
-      }
-
-      // Format and set Kanji results if any were found
+      const lookup: TermOrKanji[] = await lookupAll(term);
+      // Split the lookup into two parts: one for Kanji and one for Terms
+      fetchedKanji = lookup
+        .filter(item => 'Kanji' in item)
+        .map(item => item.Kanji);
+      fetchedTerms = lookup
+        .filter(item => 'Term' in item)
+        .map(item => item.Term);
       if (fetchedKanji.length > 0) {
+        // Format and set Kanji/Term results if any were found
         const formattedResults = fetchedKanji.flatMap(kanji => formatKanjiForDisplay(kanji));
         setKanjiResults(formattedResults);
       } else {
         setKanjiResults([]);
       }
-
-      // Term lookup
-      const result = await lookupTerm(term);
-      const byReading = await lookupTermByReading(term);
-      const byMeaning = await lookupTermByMeaning(term);
-      fetchedTerms = [result, ...byReading, ...byMeaning].filter(term => term !== null);
 
       if (fetchedTerms.length > 0) {
         const nestedFormattedResults = await Promise.all(
@@ -61,9 +44,9 @@ export default function Lookup() {
         const formattedResults = nestedFormattedResults.flat()
 
         setVocabResults(formattedResults);
+      } else {
+        setVocabResults([]);
       }
-
-
 
     } catch (error) {
       console.error('Error fetching Kanji data:', error);
@@ -115,17 +98,17 @@ export default function Lookup() {
           <div role="tablist" className="tabs tabs-boxed mb-4 bg-base-300">
             <a
               role="tab"
-              className={`tab ${activeTab === 'kanji' ? 'tab-active' : ''}`}
-              onClick={() => setActiveTab('kanji')}
-            >
-              Kanji {hasSearched && kanjiResults.length > 0 && `(${kanjiResults.length})`}
-            </a>
-            <a
-              role="tab"
               className={`tab ${activeTab === 'vocab' ? 'tab-active' : ''}`}
               onClick={() => setActiveTab('vocab')}
             >
               Vocabulary {hasSearched && vocabResults.length > 0 && `(${vocabResults.length})`}
+            </a>
+            <a
+              role="tab"
+              className={`tab ${activeTab === 'kanji' ? 'tab-active' : ''}`}
+              onClick={() => setActiveTab('kanji')}
+            >
+              Kanji {hasSearched && kanjiResults.length > 0 && `(${kanjiResults.length})`}
             </a>
           </div>
 

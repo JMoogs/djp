@@ -75,6 +75,8 @@ interface FormattedTermSource {
   ipa: any[];
 }
 
+type TermOrKanji = { Term: TermInfo } | { Kanji: KanjiInfo };
+
 interface KanjiCardProps {
   kanji: FormattedKanjiSource;
 }
@@ -86,3 +88,4 @@ interface TermCardProps {
 interface TermFrequenciesProps {
   frequencies: Frequency[];
 }
+
