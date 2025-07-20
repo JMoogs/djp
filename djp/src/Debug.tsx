@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { lookupKanjiByMeaning } from "./ffi";
+import { lookupTerm } from "./ffi";
+import { formatTermForDisplay } from "./helpers";
 
 export default function Debug() {
 
@@ -7,9 +8,12 @@ export default function Debug() {
   const [kanjiData, setKanjiData] = useState<any>(null);
 
   const loadKanji = () => {
-    lookupKanjiByMeaning("sea").then((data) => {
+    lookupTerm("日本語").then((data) => {
       console.log("Kanji data loaded:", data);
-      setKanjiData(data);
+      formatTermForDisplay(data).then((formattedData) => {
+        console.log("Formatted Kanji data:", formattedData);
+        setKanjiData(formattedData);
+      });
     }).catch((error) => {
       console.error("Error loading kanji data:", error);
     })

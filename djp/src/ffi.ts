@@ -20,18 +20,22 @@ export const lookupKanjiByMeaning = (meaning: string): Promise<KanjiInfo[]> => {
   return invoke("lookup_kanji_by_meaning", { meaning: meaning });
 }
 
-export const lookupTerm = (term: string) => {
+export const lookupTerm = (term: string): Promise<TermInfo> => {
   return invoke("lookup_term", { term: term });
 }
 
-export const lookupTermByReading = (reading: string) => {
+export const lookupTermByReading = (reading: string): Promise<TermInfo[]> => {
   return invoke("lookup_term_by_reading", { reading: reading });
 }
 
-export const lookupTermByMeaning = (meaning: string) => {
+export const lookupTermByMeaning = (meaning: string): Promise<TermInfo[]> => {
   return invoke("lookup_term_by_meaning", { meaning: meaning });
 }
 
 export const lookupAll = (term: string) => {
   return invoke("lookup_all", { term: term });
+}
+
+export const getTermHtml = (term: TermInfo): Promise<[Source, string][]> => {
+  return invoke("get_term_html", { term: term });
 }

@@ -3,7 +3,7 @@ mod dirs;
 
 use std::sync::Mutex;
 
-use libdjp::dicts::{DictionaryMetadata, Info, KanjiInfo, TermInfo};
+use libdjp::dicts::{DictionaryMetadata, Info, KanjiInfo, SourceInfo, Sourced, TermInfo, ToHtml};
 use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -36,6 +36,7 @@ pub fn run() {
             lookup_term_by_reading,
             lookup_term_by_meaning,
             lookup_all,
+            get_term_html,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -109,4 +110,12 @@ fn lookup_term_by_meaning(state: tauri::State<'_, AppState>, meaning: String) ->
 fn lookup_all(state: tauri::State<'_, AppState>, term: String) -> Vec<Info> {
     let dict = state.dictionary.lock().unwrap();
     dict.lookup_all(&term)
+}
+
+#[tauri::command]
+fn get_term_html(term: TermInfo) -> Vec<(SourceInfo, String)> {
+    term.get_meanings()
+        .into_iter()
+        .map(|meaning| (meaning.get_source().clone(), meaning.to_html()))
+        .collect()
 }

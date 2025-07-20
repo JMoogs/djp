@@ -3,7 +3,62 @@
   themes: light --default, dark --prefersdark;
 }
 
-h2 {
-  text-align: center;
-}
+@layer components {
+  /* Styling for content within the definition card */
+  .definition-card {
+    /* Base styles for all text within the card */
+    color: hsl(var(--bc)); /* Uses base-content color from DaisyUI */
 
+    /* Headings */
+    h3 {
+      @apply text-xl font-semibold text-secondary mb-1;
+    }
+
+    /* Paragraphs */
+    p {
+      @apply text-base mb-1;
+    }
+
+    /* Lists */
+    ul {
+      @apply list-disc list-inside ml-4;
+    }
+
+    ol {
+      @apply list-decimal list-inside ml-4;
+    }
+
+    li {
+      @apply mb-0.5;
+    }
+
+    /* Strong/Bold text */
+    strong {
+      @apply font-bold text-primary;
+    }
+
+    /* Emphasized/Italic text */
+    em {
+      @apply italic;
+    }
+
+    /* Links */
+    a {
+      @apply text-accent hover:underline;
+    }
+
+    table {
+      @apply border-collapse mt-2 mx-auto;
+      display: inline-table;
+    }
+
+    th, td {
+      @apply p-2 border border-base-content/20
+    }
+
+    th {
+      @apply bg-base-300 text-base-content font-semibold text-left;
+    }
+
+  }
+}

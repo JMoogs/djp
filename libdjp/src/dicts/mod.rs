@@ -407,10 +407,17 @@ impl Dictionary {
             return Vec::new();
         };
 
-        v.iter()
+        let results: Vec<TermInfo> = v
+            .iter()
             .map(|x| self.lookup_term(&x))
             .filter(Option::is_some)
             .map(Option::unwrap)
+            .collect();
+
+        let mut seen = std::collections::HashSet::new();
+        results
+            .into_iter()
+            .filter(|x| seen.insert(x.clone()))
             .collect()
     }
 
@@ -425,10 +432,17 @@ impl Dictionary {
             return Vec::new();
         };
 
-        v.iter()
+        let results: Vec<TermInfo> = v
+            .iter()
             .map(|x| self.lookup_term(&x))
             .filter(Option::is_some)
             .map(Option::unwrap)
+            .collect();
+
+        let mut seen = std::collections::HashSet::new();
+        results
+            .into_iter()
+            .filter(|x| seen.insert(x.clone()))
             .collect()
     }
 

@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import { formatKanjiForDisplay, isSingleCJKCharacter } from './helpers';
-import { lookupKanji, lookupKanjiByMeaning, lookupKanjiByReading } from './ffi';
+import { formatKanjiForDisplay, formatTermForDisplay, isSingleCJKCharacter } from './helpers';
+import { lookupKanji, lookupKanjiByMeaning, lookupKanjiByReading, lookupTerm, lookupTermByMeaning, lookupTermByReading } from './ffi';
 
 export default function Lookup() {
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [kanjiResults, setKanjiResults] = useState<FormattedKanjiSource[]>([]);
-  const [vocabResults, setVocabResults] = useState<string[]>([]);
+  const [vocabResults, setVocabResults] = useState<FormattedTermSource[]>([]);
   const [activeTab, setActiveTab] = useState<'kanji' | 'vocab'>('kanji');
   const [hasSearched, setHasSearched] = useState<boolean>(false); // Tracks if any search has been performed
 
@@ -18,6 +18,7 @@ export default function Lookup() {
     }
 
     let fetchedKanji: KanjiInfo[] = [];
+    let fetchedTerms: TermInfo[] = [];
 
     try {
       if (isSingleCJKCharacter(term)) {
@@ -41,24 +42,39 @@ export default function Lookup() {
 
       // Format and set Kanji results if any were found
       if (fetchedKanji.length > 0) {
-        // If multiple KanjiInfo objects are returned, you might want to format them all
         const formattedResults = fetchedKanji.flatMap(kanji => formatKanjiForDisplay(kanji));
         setKanjiResults(formattedResults);
       } else {
-        // If no Kanji results, ensure the state is empty
         setKanjiResults([]);
       }
 
-      // Simulate Vocabulary results (arbitrary HTML)
-      // Make this conditional or always return something for testing
-      if (term.includes('vocab')) { // Example: search "test vocab" to get results
-        setVocabResults([
-          `<div><h3 class="text-xl font-semibold text-secondary mb-1">単語: ${term}</h3><p class="text-lg text-base-content">This is a <strong>vocabulary</strong> entry with <em>mixed</em> HTML.</p><ul class="list-disc list-inside"><li><span class="font-bold">Definition 1:</span> First meaning.</li><li><span class="font-bold">Definition 2:</span> Second meaning.</li></ul></div>`,
-          `<div><h3 class="text-xl font-semibold text-secondary mb-1">例文: ${term} in a Sentence</h3><p class="text-lg text-base-content">彼は毎日<strong class="text-accent">${term}</strong>を勉強しています。</p></div>`,
-        ]);
-      } else {
-        setVocabResults([]);
+      // // Simulate Vocabulary results (arbitrary HTML)
+      // // Make this conditional or always return something for testing
+      // if (term.includes('vocab')) { // Example: search "test vocab" to get results
+      //   setVocabResults([
+      //     `<div><h3 class="text-xl font-semibold text-secondary mb-1">単語: ${term}</h3><p class="text-lg text-base-content">This is a <strong>vocabulary</strong> entry with <em>mixed</em> HTML.</p><ul class="list-disc list-inside"><li><span class="font-bold">Definition 1:</span> First meaning.</li><li><span class="font-bold">Definition 2:</span> Second meaning.</li></ul></div>`,
+      //     `<div><h3 class="text-xl font-semibold text-secondary mb-1">例文: ${term} in a Sentence</h3><p class="text-lg text-base-content">彼は毎日<strong class="text-accent">${term}</strong>を勉強しています。</p></div>`,
+      //   ]);
+      // } else {
+      //   setVocabResults([]);
+      // }
+
+      // Term lookup
+      const result = await lookupTerm(term);
+      const byReading = await lookupTermByReading(term);
+      const byMeaning = await lookupTermByMeaning(term);
+      fetchedTerms = [result, ...byReading, ...byMeaning].filter(term => term !== null);
+
+      if (fetchedTerms.length > 0) {
+        const nestedFormattedResults = await Promise.all(
+          fetchedTerms.flatMap(term => formatTermForDisplay(term))
+        );
+        const formattedResults = nestedFormattedResults.flat()
+
+        setVocabResults(formattedResults);
       }
+
+
 
     } catch (error) {
       console.error('Error fetching Kanji data:', error);
@@ -113,14 +129,14 @@ export default function Lookup() {
               className={`tab ${activeTab === 'kanji' ? 'tab-active' : ''}`}
               onClick={() => setActiveTab('kanji')}
             >
-              Kanji
+              Kanji {hasSearched && kanjiResults.length > 0 && `(${kanjiResults.length})`}
             </a>
             <a
               role="tab"
               className={`tab ${activeTab === 'vocab' ? 'tab-active' : ''}`}
               onClick={() => setActiveTab('vocab')}
             >
-              Vocabulary
+              Vocabulary {hasSearched && vocabResults.length > 0 && `(${vocabResults.length})`}
             </a>
           </div>
 
@@ -146,12 +162,8 @@ export default function Lookup() {
           {activeTab === 'vocab' && (
             <div className="space-y-4">
               {vocabResults.length > 0 ? (
-                vocabResults.map((result, index) => (
-                  <div
-                    key={index}
-                    className="bg-base-100 p-4 rounded-md shadow-md border border-base-300"
-                    dangerouslySetInnerHTML={{ __html: result }}
-                  />
+                vocabResults.map((term, index) => (
+                  <TermCard key={index} term={term} />
                 ))
               ) : (
                 <div className="flex flex-col items-center justify-center h-full text-base-content text-opacity-70 py-8">
@@ -191,14 +203,65 @@ const KanjiCard: React.FC<KanjiCardProps> = ({ kanji }) => {
         </p>
       )}
       {kanji.tags.length > 0 &&
-        <KanjiTags tags={kanji.tags} />
+        <EntryTags tags={kanji.tags} />
       }
       <p className="text-sm text-base-content text-opacity-70 mt-2">Source: {kanji.source.title}</p>
     </div>
   );
 };
 
-const KanjiTags: React.FC<{ tags: Tag[] }> = ({ tags }) => {
+const TermCard: React.FC<TermCardProps> = ({ term }) => {
+  return (
+    <div className="bg-base-100 p-4 rounded-md shadow-md border border-base-300">
+      <h2 className="text-2xl font-bold text-secondary mb-2">
+        {term.term}
+      </h2>
+      {term.readings.length > 0 && (
+        <p className="text-base text-base-content">
+          <strong className="text-primary">Readings:</strong> {term.readings.join(', ')}
+        </p>
+      )}
+      {term.html_definitions.length > 0 && (
+        <div className="text-base text-base-content mt-1">
+          <strong className="text-primary">Definition(s):</strong>
+          <div className="card bg-base-200 p-3 mt-2 shadow-sm border border-base-300 definition-card">
+            {term.html_definitions.map((htmlString, index) => (
+              <div key={index} dangerouslySetInnerHTML={{ __html: htmlString }} className={index > 0 ? 'mt-2 pt-2 border-t border-base-300' : ''} />
+            ))}
+          </div>
+        </div>
+      )}
+      {term.tags.length > 0 && (
+        <EntryTags tags={term.tags} />
+      )}
+      {term.frequencies.length > 0 && (
+        <TermFrequencies frequencies={term.frequencies} />
+      )}
+      <p className="text-sm text-base-content text-opacity-70 mt-2">Source: {term.source.title}</p>
+    </div>
+  );
+};
+
+const TermFrequencies: React.FC<TermFrequenciesProps> = ({ frequencies }) => {
+  if (frequencies.length === 0) {
+    return null; // Don't render anything if there are no frequencies
+  }
+
+  return (
+    <div className="flex flex-wrap gap-2 mt-2">
+      {frequencies.map((freq, index) => (
+        <div key={index} className="tooltip tooltip-bottom" data-tip={freq.source.title}>
+          <span className="badge badge-base-content badge-outline cursor-help text-xs">
+            Freq: {freq.frequency}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+};
+
+
+const EntryTags: React.FC<{ tags: Tag[] }> = ({ tags }) => {
   return (
     <div className="flex flex-wrap gap-2 mt-2">
       {tags.map((tag, tagIndex) => (

@@ -26,6 +26,11 @@ interface Tag {
   source: Source;
 }
 
+interface Frequency {
+  frequency: number;
+  source: Source;
+}
+
 // Kanji Data
 interface KanjiInfo {
   character: string;
@@ -33,7 +38,7 @@ interface KanjiInfo {
   kunyomi: Reading[];
   meanings: Meaning[];
   tags: Tag[];
-  frequencies: any[];
+  frequencies: Frequency[];
 }
 
 // Interface for formatted display data
@@ -46,6 +51,38 @@ interface FormattedKanjiSource {
   tags: Tag[]
 }
 
+// Term Data
+interface TermInfo {
+  term: string;
+  readings: Reading[];
+  frequencies: Frequency[];
+  definitions: any[]
+  tags: Tag[];
+  deinflection_rules: any[];
+  pitch: any[];
+  ipa: any[];
+}
+
+interface FormattedTermSource {
+  term: string;
+  source: Source;
+  readings: string[];
+  frequencies: Frequency[];
+  html_definitions: string[];
+  tags: Tag[];
+  deinflection_rules: any[];
+  pitch: any[];
+  ipa: any[];
+}
+
 interface KanjiCardProps {
   kanji: FormattedKanjiSource;
+}
+
+interface TermCardProps {
+  term: FormattedTermSource;
+}
+
+interface TermFrequenciesProps {
+  frequencies: Frequency[];
 }
