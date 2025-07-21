@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { getDictionaryMetadata, loadYomitanDictionary } from "./ffi.ts";
+import { getDictionaryMetadata, loadYomitanDictionary, removeDictionary } from "./ffi.ts";
 import { open } from "@tauri-apps/plugin-dialog";
 
 interface DictionaryMetadata {
@@ -47,6 +47,16 @@ export default function DictionarySetup() {
     }
   }
 
+  const removeDict = (id: number) => {
+    removeDictionary(id)
+      .then(() => {
+        updateMetadata();
+      })
+      .catch((error) => {
+        console.error("Error removing dictionary:", error);
+      });
+  }
+
   const [meta, setMeta] = useState<DictionaryMetadata | null>(null);
 
   useEffect(() => {
@@ -90,7 +100,12 @@ export default function DictionarySetup() {
                 {meta.dictionaries.map((dict) => (
                   <div key={dict.id} className="card bg-base-300 shadow-md border border-base-content/20">
                     <div className="card-body p-4">
-                      <h5 className="card-title text-xl mb-2">{dict.title}</h5>
+                      <div className="flex justify-between items-start">
+                        <h5 className="card-title text-xl mb-2">{dict.title}</h5>
+                        <button className="btn btn-xs btn-circle btn-error" onClick={() => removeDict(dict.id)}>
+                          ✕
+                        </button>
+                      </div>
                       <p className="text-sm text-base-content/80"><strong>ID:</strong> {dict.id}</p>
                       <p className="text-sm text-base-content/80"><strong>Author:</strong> {dict.author}</p>
                       <p className="text-sm text-base-content/80"><strong>Revision:</strong> {dict.revision}</p>

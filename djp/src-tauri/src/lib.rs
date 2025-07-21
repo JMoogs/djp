@@ -3,7 +3,9 @@ mod dirs;
 
 use std::sync::Mutex;
 
-use libdjp::dicts::{DictionaryMetadata, Info, KanjiInfo, SourceInfo, Sourced, TermInfo, ToHtml};
+use libdjp::dicts::{
+    DictionaryMetadata, Info, KanjiInfo, SourceID, SourceInfo, Sourced, TermInfo, ToHtml,
+};
 use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -40,6 +42,7 @@ pub fn run() {
             rebuild_dictionary_index,
             save_config,
             load_config,
+            remove_dictionary
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -178,4 +181,11 @@ fn load_config() -> Result<Config, String> {
         let config_data = std::fs::read_to_string(config_file).map_err(|e| e.to_string())?;
         serde_json::from_str(&config_data).map_err(|e| e.to_string())
     }
+}
+
+#[tauri::command]
+fn remove_dictionary(state: tauri::State<'_, AppState>, source_id: SourceID) -> Result<(), String> {
+    let mut dict = state.dictionary.lock().unwrap();
+    dict.remove_dict(source_id).map_err(|err| err.to_string())?;
+    Ok(())
 }
