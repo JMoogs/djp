@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::HashMap;
+use std::path::Path;
 use thiserror::Error;
 
 /// A yomitan dictionary.
@@ -20,7 +21,7 @@ pub enum DictError {
     FileNotFound,
     #[error("the dictionary has no index file")]
     NoIndexFile,
-    #[error("failed to serialize dictionary")]
+    #[error("failed to serialize dictionary: {0}")]
     SerializationError(#[from] serde_json::Error),
     #[error("IO error: {0}")]
     IoError(#[from] std::io::Error),
@@ -30,8 +31,9 @@ pub enum DictError {
 
 impl YomitanDict {
     /// Create a new dictionary from a yomitan zip file
-    pub fn from_zip(file: &str) -> Result<Self, DictError> {
-        tracing::info!("Loading Yomitan dictionary from zip file: {}", file);
+    pub fn from_zip<P: AsRef<Path>>(file: P) -> Result<Self, DictError> {
+        let file = file.as_ref();
+        tracing::info!("Loading Yomitan dictionary from zip file: {:?}", file);
         // Read the contents of the zip file
         let file = std::fs::File::open(file)?;
         let mut archive = zip::ZipArchive::new(file)?;
@@ -293,7 +295,7 @@ pub(crate) struct Term(
     pub(crate) String,
     pub(crate) i32,
     pub(crate) Vec<YTTermDefinition>,
-    pub(crate) i32,
+    pub(crate) i64,
     pub(crate) String,
 );
 
@@ -319,8 +321,8 @@ pub(crate) enum DetailedTermDefinition {
     #[serde(rename = "image")]
     Image {
         path: String,
-        width: Option<u32>,
-        height: Option<u32>,
+        width: Option<f64>,
+        height: Option<f64>,
         title: Option<String>,
         alt: Option<String>,
         description: Option<String>,
@@ -405,8 +407,8 @@ pub(crate) struct GenericContainer {
 pub(crate) struct ImageTag {
     pub(crate) data: Option<HashMap<String, String>>,
     pub(crate) path: String,
-    pub(crate) width: Option<u32>,
-    pub(crate) height: Option<u32>,
+    pub(crate) width: Option<f64>,
+    pub(crate) height: Option<f64>,
     pub(crate) title: Option<String>,
     pub(crate) alt: Option<String>,
     pub(crate) description: Option<String>,
@@ -548,16 +550,35 @@ impl DecorationLine {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Hash)]
+#[derive(Debug, Clone, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[serde(untagged)]
 pub(crate) enum NumberOrString {
-    Number(i32),
+    Number(f64),
     String(String),
+}
+
+impl std::hash::Hash for NumberOrString {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        match self {
+            NumberOrString::Number(f) => f.to_bits().hash(state),
+            NumberOrString::String(s) => s.hash(state),
+        }
+    }
+}
+
+impl Eq for NumberOrString {}
+
+impl Ord for NumberOrString {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        // This is a simplified comparison; you may need more complex logic
+        // depending on how you use the ordering.
+        self.partial_cmp(other).unwrap_or(std::cmp::Ordering::Equal)
+    }
 }
 
 impl Default for NumberOrString {
     fn default() -> Self {
-        NumberOrString::Number(0)
+        NumberOrString::Number(0.0)
     }
 }
 

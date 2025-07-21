@@ -1321,8 +1321,8 @@ impl From<YTTermDefinition> for TermDefinition {
                     collapsible,
                 } => TermDefinition::Image(DictImage {
                     path,
-                    width,
-                    height,
+                    width: width.map(|x| x as u32),
+                    height: height.map(|x| x as u32),
                     title,
                     alt,
                     description,
@@ -1504,8 +1504,8 @@ impl From<StructuredContent> for ComplexContent {
                         type_data: ComplexContentType::Image {
                             image: DictImage {
                                 path,
-                                width,
-                                height,
+                                width: width.map(|x| x as u32),
+                                height: height.map(|x| x as u32),
                                 title,
                                 alt,
                                 description,

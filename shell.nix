@@ -12,6 +12,7 @@ in
       llvmPackages.bintools
       rustup
       openssl
+      pkg-config
 
       # Tauri
       wayland
