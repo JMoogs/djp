@@ -1,3 +1,8 @@
+// Config file
+interface Config {
+  theme: string;
+}
+
 // A source for a definition
 interface Source {
   title: string;

@@ -1,4 +1,6 @@
+import { loadConfig, saveConfig } from "./ffi";
 import "./style.css";
+import { useState, useEffect } from "react";
 
 export default function Sidebar({ setCurrentScreen }: any) {
   const daisyUiThemes = [
@@ -36,27 +38,51 @@ export default function Sidebar({ setCurrentScreen }: any) {
     "sunset",
   ];
 
-  const handleThemeChange = (event: React.ChangeEvent<HTMLSelectElement>) => {
-    document.documentElement.setAttribute("data-theme", event.target.value);
+  const [currentTheme, setCurrentTheme] = useState("light");
+
+  useEffect(() => {
+    const initializeTheme = async () => {
+      const config = await loadConfig();
+      if (config.theme) {
+        document.documentElement.setAttribute("data-theme", config.theme);
+        setCurrentTheme(config.theme);
+      }
+    };
+    initializeTheme();
+  }, []);
+
+  const handleThemeChange = async (
+    event: React.ChangeEvent<HTMLSelectElement>
+  ) => {
+    const newTheme = event.target.value;
+    document.documentElement.setAttribute("data-theme", newTheme);
+    setCurrentTheme(newTheme);
+    const config = await loadConfig();
+    await saveConfig({ ...config, theme: newTheme });
   };
 
   return (
     <div className="sidebar border-r mr-2 flex flex-col justify-between w-48 flex-shrink-0">
       <div>
-        <SidebarButton text="Dictionary Setup" onClick={() => setCurrentScreen("dictionarySetup")} />
+        <SidebarButton
+          text="Dictionary Setup"
+          onClick={() => setCurrentScreen("dictionarySetup")} />
         <SidebarButton text="Lookup" onClick={() => setCurrentScreen("lookup")} />
         <SidebarButton text="Debug" onClick={() => setCurrentScreen("debug")} />
       </div>
 
       <div className="p-2">
-        <label htmlFor="theme-select" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+        <label
+          htmlFor="theme-select"
+          className="block text-sm font-medium text-base-content mb-1"
+        >
           Select Theme:
         </label>
         <select
           id="theme-select"
           className="select select-bordered w-full max-w-xs"
           onChange={handleThemeChange}
-          defaultValue="light"
+          value={currentTheme}
         >
           {daisyUiThemes.map((theme) => (
             <option key={theme} value={theme}>
@@ -69,7 +95,13 @@ export default function Sidebar({ setCurrentScreen }: any) {
   );
 }
 
-function SidebarButton({ text, onClick }: { text: String, onClick: () => void }) {
+function SidebarButton({
+  text,
+  onClick,
+}: {
+  text: String;
+  onClick: () => void;
+}) {
   return (
     <button className="sidebar-button btn btn-ghost w-full" onClick={onClick}>
       {text}

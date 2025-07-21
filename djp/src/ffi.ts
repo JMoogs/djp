@@ -43,3 +43,11 @@ export const getTermHtml = (term: TermInfo): Promise<[Source, string][]> => {
 export const rebuildDictionaryIndex = () => {
   return invoke("rebuild_dictionary_index");
 }
+
+export const loadConfig = (): Promise<Config> => {
+  return invoke("load_config");
+}
+
+export const saveConfig = (config: Config): Promise<void> => {
+  return invoke("save_config", { config: config });
+}

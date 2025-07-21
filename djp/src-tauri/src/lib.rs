@@ -38,6 +38,8 @@ pub fn run() {
             lookup_all,
             get_term_html,
             rebuild_dictionary_index,
+            save_config,
+            load_config,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -125,4 +127,55 @@ fn get_term_html(term: TermInfo) -> Vec<(SourceInfo, String)> {
 fn rebuild_dictionary_index(state: tauri::State<'_, AppState>) -> () {
     let mut dict = state.dictionary.lock().unwrap();
     dict.rebuild_index();
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
+pub struct Config {
+    theme: String,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            theme: "light".to_string(),
+        }
+    }
+}
+
+#[tauri::command]
+fn save_config(config: Config) -> Result<(), String> {
+    let config_path = dirs::get_config_dir().ok_or("Failed to get config directory")?;
+    let config_file = config_path.join("config.json");
+
+    std::fs::create_dir_all(&config_path).map_err(|e| e.to_string())?;
+    std::fs::write(
+        &config_file,
+        serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+
+    Ok(())
+}
+
+/// Load the configuration from the file or create a new one if it doesn't exist
+#[tauri::command]
+fn load_config() -> Result<Config, String> {
+    let config_path = dirs::get_config_dir().ok_or("Failed to get config directory")?;
+    let config_file = config_path.join("config.json");
+
+    if !config_file.exists() {
+        // Create a new config file with default values
+        let default_config = Config::default();
+        std::fs::create_dir_all(config_path).map_err(|e| e.to_string())?;
+        std::fs::write(
+            &config_file,
+            serde_json::to_string_pretty(&default_config).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(default_config)
+    } else {
+        // Load the existing config file
+        let config_data = std::fs::read_to_string(config_file).map_err(|e| e.to_string())?;
+        serde_json::from_str(&config_data).map_err(|e| e.to_string())
+    }
 }
