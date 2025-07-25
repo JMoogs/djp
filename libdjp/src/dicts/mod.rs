@@ -5,12 +5,15 @@
 //! The `Dictionary` struct serves as the main interface
 //! for interacting with the dictionary.
 
+/// Module for the sled database
+mod db;
 /// Module for formatting dictionary entries
 mod formatting;
 mod source;
 /// Module for handling dictionaries based on the Yomitan format
 mod yomitan;
 
+use db::SledType;
 use serde::{Deserialize, Serialize};
 use sled::Tree;
 use std::{
@@ -59,13 +62,6 @@ pub enum FrequencyMode {
     RankBased,
 }
 
-/// A trait for types that can be converted to and from sled's byte representation before being
-/// stored and retrieved from the database.
-trait SledType {
-    fn from_sled(value: &[u8]) -> Self;
-    fn to_sled(&self) -> Vec<u8>;
-}
-
 /// An ID that is unique to a source, used to identify the source of a piece of information
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord)]
 pub struct SourceID(u16);
@@ -79,16 +75,6 @@ impl SourceID {
         dict.metadata.save().unwrap();
 
         SourceID(id)
-    }
-}
-
-impl SledType for SourceID {
-    fn from_sled(value: &[u8]) -> Self {
-        SourceID(u16::from_be_bytes(value.try_into().unwrap()))
-    }
-
-    fn to_sled(&self) -> Vec<u8> {
-        self.0.to_be_bytes().to_vec()
     }
 }
 
@@ -227,7 +213,7 @@ impl Dictionary {
 
         tracing::info!("Loaded dictionary from {}", path.as_ref().display());
 
-        Ok(Dictionary {
+        let dict = Dictionary {
             metadata,
             kanji: backing_db.open_tree("kanji")?,
             terms: backing_db.open_tree("terms")?,
@@ -239,7 +225,14 @@ impl Dictionary {
                 terms_by_meaning: backing_db.open_tree("terms_by_meaning")?,
             },
             backing_db,
-        })
+        };
+
+        dict.kanji
+            .set_merge_operator(db::merges::kanji_merge_operator);
+        dict.terms
+            .set_merge_operator(db::merges::term_merge_operator);
+
+        return Ok(dict);
     }
 
     /// Create a new dictionary at the given path
@@ -266,7 +259,7 @@ impl Dictionary {
 
         tracing::info!("Created new dictionary at {}", path.as_ref().display());
 
-        Ok(Dictionary {
+        let dict = Dictionary {
             metadata,
             kanji: backing_db.open_tree("kanji")?,
             terms: backing_db.open_tree("terms")?,
@@ -278,7 +271,14 @@ impl Dictionary {
                 terms_by_meaning: backing_db.open_tree("terms_by_meaning")?,
             },
             backing_db,
-        })
+        };
+
+        dict.kanji
+            .set_merge_operator(db::merges::kanji_merge_operator);
+        dict.terms
+            .set_merge_operator(db::merges::term_merge_operator);
+
+        return Ok(dict);
     }
 
     /// Lookup a kanji character in the dictionary
@@ -430,7 +430,7 @@ impl Dictionary {
     /// Lookup as a kanji or term and return any matches
     ///
     /// This function will only try finding matches by reading or meaning if an exact match isn't
-    /// found for the search. An exception is made for term searches where the search was kana only
+    /// found for the search. An exception is made for term searches where the search was kana only, in which case we still try searching by reading and meaning
     pub fn lookup_all(&self, term: &str) -> Vec<Info> {
         let mut res = Vec::new();
 
@@ -489,7 +489,6 @@ impl Dictionary {
     }
 
     fn lookup_kanji_inner(&self, character: char) -> Option<KanjiInfoInner> {
-        // Needs to impl AsRef<[u8]> to be used with sled
         self.kanji
             .get(character.to_string())
             .ok()?
@@ -542,38 +541,26 @@ impl Dictionary {
         // Add kanji data
         for kanji in dict.kanji_bank.0 {
             let character = kanji.0.clone();
-            let info = self
-                .kanji
-                .get(&character)?
-                .map(|x| KanjiInfoInner::from_sled(&x));
-            let mut info = info.unwrap_or(KanjiInfoInner::new(character.clone()));
-            info.add_yomitan_kanji(source_id, kanji);
+            let kanji_info = KanjiInfoInner::from_yomitan_kanji(source_id, kanji);
             self.kanji
-                .insert(character.clone(), info.to_sled())
-                .unwrap();
+                .merge(&character, kanji_info.to_sled())
+                .expect("Merge function should be set");
         }
 
         // Add kanji meta data
         for kanji in dict.kanji_meta_bank.0 {
             let character = kanji.0.clone();
-            let info = self
-                .kanji
-                .get(&character)
-                .unwrap()
-                .map(|x| KanjiInfoInner::from_sled(&x));
-            let mut info = info.unwrap_or(KanjiInfoInner::new(character.clone()));
-            info.add_yomitan_kanji_meta(source_id, kanji);
+            let kanji_info = KanjiInfoInner::from_yomitan_kanji_meta(source_id, kanji);
             self.kanji
-                .insert(character.clone(), info.to_sled())
-                .unwrap();
+                .merge(&character, kanji_info.to_sled())
+                .expect("Merge function should be set");
         }
 
         // Add tag data
         for tag in dict.tag_bank.0 {
             let yomitan::Tag(name, category, relevance, description, _) = tag;
-            // The ID of the tag is not important, so we just use a new ID
             let category = if category == "" { None } else { Some(category) };
-            let description = if description == "" {
+            let description = if description.is_empty() {
                 None
             } else {
                 Some(description)
@@ -599,27 +586,19 @@ impl Dictionary {
         // Add term data
         for term in dict.term_bank.0 {
             let t = term.0.clone();
-            let info = self
-                .terms
-                .get(&t)
-                .unwrap()
-                .map(|x| TermInfoInner::from_sled(&x));
-            let mut info = info.unwrap_or(TermInfoInner::new(t.clone()));
-            info.add_yomitan_term(source_id, term);
-            self.terms.insert(t.clone(), info.to_sled()).unwrap();
+            let term_info = TermInfoInner::from_yomitan_term(source_id, term);
+            self.terms
+                .merge(&t, term_info.to_sled())
+                .expect("Merge function should be set");
         }
 
         // Add term meta data
         for term in dict.term_meta_bank.0 {
             let t = term.0.clone();
-            let info = self
-                .terms
-                .get(&t)
-                .unwrap()
-                .map(|x| TermInfoInner::from_sled(&x));
-            let mut info = info.unwrap_or(TermInfoInner::new(t.clone()));
-            info.add_yomitan_term_meta(source_id, term);
-            self.terms.insert(t.clone(), info.to_sled()).unwrap();
+            let term_info = TermInfoInner::from_yomitan_term_meta(source_id, term);
+            self.terms
+                .merge(&t, term_info.to_sled())
+                .expect("Merge function should be set");
         }
 
         tracing::info!("Added Yomitan dictionary '{}'", source_info.title,);
@@ -876,22 +855,12 @@ impl Dictionary {
 struct TagInfoInner {
     /// The name of the tag
     name: String,
-    /// The category of the tag, e.g. "Frequency", "Heisig"
+    /// The category of the tag, e.g. "Frequency", "Heisig" (From RTK), "JLPT"
     category: Option<String>,
     /// The relevance of the tag, lower values are more relevant - can be negative
     relevance: i32,
     /// The description of the tag
     description: Option<String>,
-}
-
-impl SledType for TagInfoInner {
-    fn from_sled(value: &[u8]) -> Self {
-        serde_json::from_slice(value).unwrap()
-    }
-
-    fn to_sled(&self) -> Vec<u8> {
-        serde_json::to_vec(self).unwrap()
-    }
 }
 
 /// Information about a dictionary source
@@ -991,6 +960,51 @@ impl KanjiInfoInner {
         }
     }
 
+    /// Create an instance of `KanjiInfoInner` from a yomitan `KanjiMeta`
+    fn from_yomitan_kanji_meta(source: SourceID, kanji: yomitan::KanjiMeta) -> Self {
+        let yomitan::KanjiMeta(character, _, frequency) = kanji;
+
+        let mut c = KanjiInfoInner::new(character);
+
+        if frequency.get_integer().is_some() {
+            c.frequencies.push(SourcedInfo {
+                info: frequency.get_integer().unwrap(),
+                source_id: source,
+            });
+        }
+
+        c
+    }
+
+    /// Create an instance of `KanjiInfoInner` from a yomitan `KanjiCharacter`
+    fn from_yomitan_kanji(source: SourceID, kanji: KanjiCharacter) -> Self {
+        let KanjiCharacter(character, onyomi, kunyomi, tags, meanings, _) = kanji;
+        let mut c = KanjiInfoInner::new(character);
+        onyomi.split_whitespace().for_each(|onyomi| {
+            c.onyomi.push(onyomi.to_string());
+        });
+
+        kunyomi.split_whitespace().for_each(|kunyomi| {
+            c.kunyomi.push(kunyomi.to_string());
+        });
+
+        tags.split_whitespace().for_each(|tag| {
+            c.tags.push(SourcedInfo {
+                info: tag.to_string(),
+                source_id: source,
+            });
+        });
+
+        meanings.into_iter().for_each(|meaning| {
+            c.meanings.push(SourcedInfo {
+                info: meaning.to_string(),
+                source_id: source,
+            });
+        });
+
+        c
+    }
+
     fn get_readings(&self) -> Vec<&str> {
         self.onyomi
             .iter()
@@ -999,57 +1013,33 @@ impl KanjiInfoInner {
             .collect()
     }
 
-    fn add_yomitan_kanji(&mut self, source_id: SourceID, kanji: KanjiCharacter) {
-        let KanjiCharacter(character, onyomi, kunyomi, tags, meanings, _) = kanji;
-
-        // Ensure data is being added to the correct kanji
-        debug_assert_eq!(character, self.kanji);
-
-        onyomi.split_whitespace().for_each(|onyomi| {
-            self.onyomi.push(onyomi.to_string());
-        });
-
-        kunyomi.split_whitespace().for_each(|kunyomi| {
-            self.kunyomi.push(kunyomi.to_string());
-        });
-
-        tags.split_whitespace().for_each(|tag| {
-            self.tags.push(SourcedInfo {
-                info: tag.to_string(),
-                source_id,
-            });
-        });
-
-        meanings.into_iter().for_each(|meaning| {
-            self.meanings.push(SourcedInfo {
-                info: meaning.to_string(),
-                source_id,
-            });
-        });
-    }
-
-    fn add_yomitan_kanji_meta(&mut self, source_id: SourceID, kanji: yomitan::KanjiMeta) {
-        let yomitan::KanjiMeta(character, _, frequency) = kanji;
-
-        // Ensure data is being added to the correct kanji
-        debug_assert_eq!(character, self.kanji);
-
-        if frequency.get_integer().is_some() {
-            self.frequencies.push(SourcedInfo {
-                info: frequency.get_integer().unwrap(),
-                source_id,
-            });
+    /// Merge two `KanjiInfoInner` instances with the same kanji character
+    /// into one
+    ///
+    /// Assumes that the merged data comes from a different source, and therefore
+    /// does not check for duplicates in tags, meanings, or frequencies.
+    fn merge(&mut self, other: Self) {
+        debug_assert_eq!(self.kanji, other.kanji);
+        for reading in other.onyomi {
+            if !self.onyomi.contains(&reading) {
+                self.onyomi.push(reading);
+            }
         }
-    }
-}
-
-impl SledType for KanjiInfoInner {
-    fn from_sled(value: &[u8]) -> Self {
-        serde_json::from_slice(value).unwrap()
-    }
-
-    fn to_sled(&self) -> Vec<u8> {
-        serde_json::to_vec(self).unwrap()
+        for reading in other.kunyomi {
+            if !self.kunyomi.contains(&reading) {
+                self.kunyomi.push(reading);
+            }
+        }
+        // Don't check for duplicates since the data should be coming from a different source
+        for tag in other.tags {
+            self.tags.push(tag);
+        }
+        for meanings in other.meanings {
+            self.meanings.push(meanings);
+        }
+        for frequency in other.frequencies {
+            self.frequencies.push(frequency);
+        }
     }
 }
 
@@ -1058,16 +1048,6 @@ impl SledType for KanjiInfoInner {
 struct TagInfoIndex {
     tag_name: String,
     source_id: SourceID,
-}
-
-impl SledType for TagInfoIndex {
-    fn from_sled(value: &[u8]) -> Self {
-        serde_json::from_slice(value).unwrap()
-    }
-
-    fn to_sled(&self) -> Vec<u8> {
-        serde_json::to_vec(self).unwrap()
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1103,7 +1083,7 @@ impl TermInfoInner {
         }
     }
 
-    fn add_yomitan_term(&mut self, source_id: SourceID, term: yomitan::Term) {
+    fn from_yomitan_term(source_id: SourceID, term: yomitan::Term) -> Self {
         let yomitan::Term(
             term_name,
             maybe_reading,
@@ -1114,64 +1094,69 @@ impl TermInfoInner {
             _,
             term_tags,
         ) = term;
-
-        // Ensure data is being added to the correct term
-        debug_assert_eq!(term_name, self.term);
+        let mut t = TermInfoInner::new(term_name.clone());
 
         // Reading field is left empty if the term is the same as the reading (i.e. we have a fully
         // kana term)
         if !maybe_reading.is_empty() {
-            self.readings.push(maybe_reading);
+            t.readings.push(maybe_reading);
         } else {
-            self.readings.push(term_name.clone());
+            t.readings.push(term_name.clone());
         }
 
         definition_tags
             .unwrap_or_default()
             .split_whitespace()
             .for_each(|tag| {
-                self.definition_tags.push(SourcedInfo {
+                t.definition_tags.push(SourcedInfo {
                     info: tag.to_string(),
                     source_id,
                 });
             });
 
         deinflection_rules.split_whitespace().for_each(|rule| {
-            self.deinflection_rules.push(SourcedInfo {
+            t.deinflection_rules.push(SourcedInfo {
                 info: rule.to_string(),
                 source_id,
             });
         });
 
-        self.sort_info.push(SourcedInfo {
+        t.sort_info.push(SourcedInfo {
             info: score,
             source_id,
         });
 
         definitions.into_iter().for_each(|def| {
-            self.definitions.push(SourcedInfo {
+            t.definitions.push(SourcedInfo {
                 info: TermDefinition::from(def),
                 source_id,
             });
         });
 
         term_tags.split_whitespace().for_each(|tag| {
-            self.term_tags.push(SourcedInfo {
+            t.term_tags.push(SourcedInfo {
                 info: tag.to_string(),
                 source_id,
             });
         });
+
+        t
     }
 
-    fn add_yomitan_term_meta(&mut self, source_id: SourceID, term: yomitan::TermMeta) {
-        let yomitan::TermMeta(term_name, _, metadata) = term;
-        // Ensure data is being added to the correct term
-        debug_assert_eq!(term_name, self.term);
+    fn from_yomitan_term_meta(source_id: SourceID, term: yomitan::TermMeta) -> Self {
+        let yomitan::TermMeta(term_name, maybe_reading, metadata) = term;
+        let mut t = TermInfoInner::new(term_name.clone());
+
+        if !maybe_reading.is_empty() {
+            t.readings.push(maybe_reading);
+        } else {
+            t.readings.push(term_name.clone());
+        }
 
         match metadata {
             yomitan::TermMetaObject::Freq(term_frequency) => {
                 if term_frequency.get_integer().is_some() {
-                    self.frequencies.push(SourcedInfo {
+                    t.frequencies.push(SourcedInfo {
                         info: term_frequency.get_integer().unwrap(),
                         source_id,
                     });
@@ -1184,14 +1169,56 @@ impl TermInfoInner {
                         devoiced_sounds: pitch.devoice.unwrap_or_default().into(),
                         nasal_sounds: pitch.nasal.unwrap_or_default().into(),
                     };
-                    self.pitch.push((pitch_data.reading.clone(), p));
+                    t.pitch.push((pitch_data.reading.clone(), p));
                 }
             }
             yomitan::TermMetaObject::Ipa(ipa_data) => {
                 for transcription in ipa_data.transcriptions {
-                    self.ipa.push((ipa_data.reading.clone(), transcription.ipa));
+                    t.ipa.push((ipa_data.reading.clone(), transcription.ipa));
                 }
             }
+        };
+
+        t
+    }
+
+    /// Merge two `TermInfoInner` instances with the same term into one
+    ///
+    /// Assumes that the merged data comes from a different source, and therefore
+    /// does not check for duplicates in definitions, frequencies, definition tags, term tags, deinflection rules or sort info.
+    fn merge(&mut self, other: Self) {
+        debug_assert_eq!(self.term, other.term);
+        for definition in other.definitions {
+            self.definitions.push(definition);
+        }
+        for frequency in other.frequencies {
+            self.frequencies.push(frequency);
+        }
+        for reading in other.readings {
+            self.readings.push(reading);
+        }
+        for tag in other.definition_tags {
+            self.definition_tags.push(tag);
+        }
+        for tag in other.term_tags {
+            self.term_tags.push(tag);
+        }
+        for rule in other.deinflection_rules {
+            self.deinflection_rules.push(rule);
+        }
+        for (reading, pitch_info) in other.pitch {
+            if !self.pitch.contains(&(reading.clone(), pitch_info.clone())) {
+                self.pitch.push((reading, pitch_info));
+            }
+        }
+        for (reading, ipa) in other.ipa {
+            // IPA should be unique per reading so no need to check the IPA itself
+            if !self.ipa.iter().any(|(r, _)| r == &reading) {
+                self.ipa.push((reading, ipa));
+            }
+        }
+        for sort_info in other.sort_info {
+            self.sort_info.push(sort_info);
         }
     }
 }
@@ -2269,16 +2296,6 @@ pub struct Meaning {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct VocabStore(Vec<String>);
-
-impl SledType for VocabStore {
-    fn from_sled(value: &[u8]) -> Self {
-        serde_json::from_slice(value).unwrap()
-    }
-
-    fn to_sled(&self) -> Vec<u8> {
-        serde_json::to_vec(self).unwrap()
-    }
-}
 
 impl From<Vec<String>> for VocabStore {
     fn from(v: Vec<String>) -> Self {
