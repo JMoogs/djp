@@ -86,7 +86,7 @@ export default function DictionarySetup() {
       </div>
 
       {meta && (
-        <div className="card bg-base-200 shadow-xl border border-base-300">
+        <div className="card bg-base-200 border border-base-300">
           <div className="card-body">
             <h3 className="card-title text-2xl mb-4 border-b pb-2 border-base-300">Dictionary Details:</h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-lg">
@@ -98,7 +98,7 @@ export default function DictionarySetup() {
             {meta.dictionaries.length > 0 ? (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 {meta.dictionaries.map((dict) => (
-                  <div key={dict.id} className="card bg-base-300 shadow-md border border-base-content/20">
+                  <div key={dict.id} className="card bg-base-300 border border-base-content/20">
                     <div className="card-body p-4">
                       <div className="flex justify-between items-start">
                         <h5 className="card-title text-xl mb-2">{dict.title}</h5>
