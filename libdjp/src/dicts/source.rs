@@ -1,8 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::dicts::{
-    DeinflectionRule, Frequency, Ipa, Meaning, Pitch, Reading, SourceID, TagInfo, TermMeaning,
-};
+use crate::dicts::{DeinflectionRule, Frequency, Meaning, SourceID, TagInfo, TermMeaning};
 
 /// A trait for types that have a source attached to the information they hold.
 pub trait Sourced {
@@ -32,25 +30,7 @@ impl Sourced for Frequency {
     }
 }
 
-impl Sourced for Ipa {
-    fn get_source(&self) -> &SourceInfo {
-        &self.source
-    }
-}
-
 impl Sourced for Meaning {
-    fn get_source(&self) -> &SourceInfo {
-        &self.source
-    }
-}
-
-impl Sourced for Pitch {
-    fn get_source(&self) -> &SourceInfo {
-        &self.source
-    }
-}
-
-impl Sourced for Reading {
     fn get_source(&self) -> &SourceInfo {
         &self.source
     }

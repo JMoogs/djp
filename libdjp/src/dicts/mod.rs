@@ -18,7 +18,6 @@ use std::{
     fmt::Debug,
     ops::{Deref, DerefMut},
     path::PathBuf,
-    sync::{LazyLock, atomic::AtomicU64},
 };
 use yomitan::{
     ContentNode, DetailedTermDefinition, KanjiCharacter, StructuredContent, YTTermDefinition,
@@ -65,35 +64,6 @@ pub enum FrequencyMode {
 trait SledType {
     fn from_sled(value: &[u8]) -> Self;
     fn to_sled(&self) -> Vec<u8>;
-}
-
-/// An ID that is unique to a term or kanji, used to differentiate between different entries in the
-/// same source for the same term or kanji
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct ID(u64);
-/// A counter used to create unique IDs
-/// Start at the current UNIX timestamp shifted left by 32 bits to ensure uniqueness
-static ID_COUNTER: LazyLock<AtomicU64> = LazyLock::new(|| {
-    AtomicU64::new(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs()
-            << 32,
-    )
-});
-
-impl ID {
-    /// Create a new unique ID
-    fn new() -> Self {
-        ID(ID_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
-    }
-}
-
-impl From<u64> for ID {
-    fn from(id: u64) -> Self {
-        ID(id)
-    }
 }
 
 /// An ID that is unique to a source, used to identify the source of a piece of information
@@ -659,6 +629,16 @@ impl Dictionary {
         Ok(())
     }
 
+    /// Remove a dictionary from the collection by its source ID
+    ///
+    /// Certain fields don't have dictionary source IDs to save on memory, so this function is
+    /// unable to remove those fields.
+    ///
+    /// To completely remove a dictionary the collection must be rebuilt entirely
+    ///
+    /// Fields that are not removed:
+    /// - Readings of both kanji and terms
+    /// - Pitch and IPA of terms
     pub fn remove_dict(&mut self, source_id: SourceID) -> Result<(), DictionaryError> {
         tracing::info!("Removing dictionary with ID {}", source_id.0);
 
@@ -672,8 +652,6 @@ impl Dictionary {
             if let Ok((character, details)) = x {
                 let character = String::from_utf8(character.to_vec()).unwrap();
                 let mut details = KanjiInfoInner::from_sled(&details);
-                details.onyomi.retain(|x| x.get_source_id() != source_id);
-                details.kunyomi.retain(|x| x.get_source_id() != source_id);
                 details.tags.retain(|x| x.get_source_id() != source_id);
                 details.meanings.retain(|x| x.get_source_id() != source_id);
                 details
@@ -710,7 +688,6 @@ impl Dictionary {
             if let Ok((term, details)) = x {
                 let term = String::from_utf8(term.to_vec()).unwrap();
                 let mut details = TermInfoInner::from_sled(&details);
-                details.readings.retain(|x| x.get_source_id() != source_id);
                 details
                     .definition_tags
                     .retain(|x| x.get_source_id() != source_id);
@@ -724,8 +701,6 @@ impl Dictionary {
                 details
                     .frequencies
                     .retain(|x| x.get_source_id() != source_id);
-                details.pitch.retain(|x| x.get_source_id() != source_id);
-                details.ipa.retain(|x| x.get_source_id() != source_id);
                 details.sort_info.retain(|x| x.get_source_id() != source_id);
 
                 if details.readings.is_empty()
@@ -955,16 +930,11 @@ impl yomitan::DictionaryIndex {
 struct SourcedInfo<T> {
     info: T,
     source_id: SourceID,
-    unique_id: ID,
 }
 
 impl<T> SourcedInfo<T> {
     fn get_source_id(&self) -> SourceID {
         self.source_id
-    }
-
-    fn get_unique_id(&self) -> ID {
-        self.unique_id
     }
 
     fn get_source_info<'a>(&self, dict: &Dictionary) -> Option<DictionarySourceInfo> {
@@ -998,9 +968,9 @@ struct KanjiInfoInner {
     /// The kanji character
     kanji: String,
     /// The onyomi readings of the kanji
-    onyomi: Vec<SourcedInfo<String>>,
+    onyomi: Vec<String>,
     /// The kunyomi readings of the kanji
-    kunyomi: Vec<SourcedInfo<String>>,
+    kunyomi: Vec<String>,
     /// Tags associated with the kanji
     tags: Vec<SourcedInfo<String>>,
     /// The meanings of the kanji
@@ -1031,32 +1001,22 @@ impl KanjiInfoInner {
 
     fn add_yomitan_kanji(&mut self, source_id: SourceID, kanji: KanjiCharacter) {
         let KanjiCharacter(character, onyomi, kunyomi, tags, meanings, _) = kanji;
-        let unique_id = ID::new();
 
         // Ensure data is being added to the correct kanji
         debug_assert_eq!(character, self.kanji);
 
         onyomi.split_whitespace().for_each(|onyomi| {
-            self.onyomi.push(SourcedInfo {
-                info: onyomi.to_string(),
-                source_id,
-                unique_id,
-            });
+            self.onyomi.push(onyomi.to_string());
         });
 
         kunyomi.split_whitespace().for_each(|kunyomi| {
-            self.kunyomi.push(SourcedInfo {
-                info: kunyomi.to_string(),
-                source_id,
-                unique_id,
-            });
+            self.kunyomi.push(kunyomi.to_string());
         });
 
         tags.split_whitespace().for_each(|tag| {
             self.tags.push(SourcedInfo {
                 info: tag.to_string(),
                 source_id,
-                unique_id,
             });
         });
 
@@ -1064,14 +1024,12 @@ impl KanjiInfoInner {
             self.meanings.push(SourcedInfo {
                 info: meaning.to_string(),
                 source_id,
-                unique_id,
             });
         });
     }
 
     fn add_yomitan_kanji_meta(&mut self, source_id: SourceID, kanji: yomitan::KanjiMeta) {
         let yomitan::KanjiMeta(character, _, frequency) = kanji;
-        let unique_id = ID::new();
 
         // Ensure data is being added to the correct kanji
         debug_assert_eq!(character, self.kanji);
@@ -1080,7 +1038,6 @@ impl KanjiInfoInner {
             self.frequencies.push(SourcedInfo {
                 info: frequency.get_integer().unwrap(),
                 source_id,
-                unique_id,
             });
         }
     }
@@ -1118,14 +1075,14 @@ struct TermInfoInner {
     term: String,
     definitions: Vec<SourcedInfo<TermDefinition>>,
     frequencies: Vec<SourcedInfo<u32>>,
-    readings: Vec<SourcedInfo<String>>,
+    readings: Vec<String>,
     definition_tags: Vec<SourcedInfo<String>>,
     term_tags: Vec<SourcedInfo<String>>,
     deinflection_rules: Vec<SourcedInfo<String>>,
     // Reading paired with pitch
-    pitch: Vec<SourcedInfo<(String, PitchInfo)>>,
+    pitch: Vec<(String, PitchInfo)>,
     // Reading paired with ipa
-    ipa: Vec<SourcedInfo<(String, String)>>,
+    ipa: Vec<(String, String)>,
     // How terms should be sorted
     sort_info: Vec<SourcedInfo<i32>>,
 }
@@ -1157,7 +1114,6 @@ impl TermInfoInner {
             _,
             term_tags,
         ) = term;
-        let unique_id = ID::new();
 
         // Ensure data is being added to the correct term
         debug_assert_eq!(term_name, self.term);
@@ -1165,17 +1121,9 @@ impl TermInfoInner {
         // Reading field is left empty if the term is the same as the reading (i.e. we have a fully
         // kana term)
         if !maybe_reading.is_empty() {
-            self.readings.push(SourcedInfo {
-                info: maybe_reading,
-                source_id,
-                unique_id,
-            });
+            self.readings.push(maybe_reading);
         } else {
-            self.readings.push(SourcedInfo {
-                info: term_name.clone(),
-                source_id,
-                unique_id,
-            });
+            self.readings.push(term_name.clone());
         }
 
         definition_tags
@@ -1185,7 +1133,6 @@ impl TermInfoInner {
                 self.definition_tags.push(SourcedInfo {
                     info: tag.to_string(),
                     source_id,
-                    unique_id,
                 });
             });
 
@@ -1193,21 +1140,18 @@ impl TermInfoInner {
             self.deinflection_rules.push(SourcedInfo {
                 info: rule.to_string(),
                 source_id,
-                unique_id,
             });
         });
 
         self.sort_info.push(SourcedInfo {
             info: score,
             source_id,
-            unique_id,
         });
 
         definitions.into_iter().for_each(|def| {
             self.definitions.push(SourcedInfo {
                 info: TermDefinition::from(def),
                 source_id,
-                unique_id,
             });
         });
 
@@ -1215,14 +1159,12 @@ impl TermInfoInner {
             self.term_tags.push(SourcedInfo {
                 info: tag.to_string(),
                 source_id,
-                unique_id,
             });
         });
     }
 
     fn add_yomitan_term_meta(&mut self, source_id: SourceID, term: yomitan::TermMeta) {
         let yomitan::TermMeta(term_name, _, metadata) = term;
-        let unique_id = ID::new();
         // Ensure data is being added to the correct term
         debug_assert_eq!(term_name, self.term);
 
@@ -1232,7 +1174,6 @@ impl TermInfoInner {
                     self.frequencies.push(SourcedInfo {
                         info: term_frequency.get_integer().unwrap(),
                         source_id,
-                        unique_id,
                     });
                 }
             }
@@ -1243,20 +1184,12 @@ impl TermInfoInner {
                         devoiced_sounds: pitch.devoice.unwrap_or_default().into(),
                         nasal_sounds: pitch.nasal.unwrap_or_default().into(),
                     };
-                    self.pitch.push(SourcedInfo {
-                        info: (pitch_data.reading.clone(), p),
-                        source_id,
-                        unique_id,
-                    });
+                    self.pitch.push((pitch_data.reading.clone(), p));
                 }
             }
             yomitan::TermMetaObject::Ipa(ipa_data) => {
                 for transcription in ipa_data.transcriptions {
-                    self.ipa.push(SourcedInfo {
-                        info: (ipa_data.reading.clone(), transcription.ipa),
-                        source_id,
-                        unique_id,
-                    });
+                    self.ipa.push((ipa_data.reading.clone(), transcription.ipa));
                 }
             }
         }
@@ -1926,23 +1859,13 @@ impl KanjiInfo {
             .onyomi
             .clone()
             .into_iter()
-            .map(|x| Reading {
-                reading: x.info,
-                source: dict
-                    .lookup_source_info(x.source_id)
-                    .expect("source must exist here"),
-            })
+            .map(|x| Reading { reading: x })
             .collect();
         let kunyomi = kanji_info_inner
             .kunyomi
             .clone()
             .into_iter()
-            .map(|x| Reading {
-                reading: x.info,
-                source: dict
-                    .lookup_source_info(x.source_id)
-                    .expect("source must exist here"),
-            })
+            .map(|x| Reading { reading: x })
             .collect();
 
         let meanings = kanji_info_inner
@@ -2099,12 +2022,7 @@ impl TermInfo {
             .readings
             .clone()
             .into_iter()
-            .map(|x| Reading {
-                reading: x.info,
-                source: dict
-                    .lookup_source_info(x.source_id)
-                    .expect("source must exist here"),
-            })
+            .map(|x| Reading { reading: x })
             .collect();
 
         let frequencies = term_info_inner
@@ -2159,12 +2077,9 @@ impl TermInfo {
             .clone()
             .into_iter()
             .map(|x| {
-                let (reading, pitch) = x.info;
+                let (reading, pitch) = x;
                 Pitch {
                     reading,
-                    source: dict
-                        .lookup_source_info(x.source_id)
-                        .expect("source must exist here"),
                     downstep_position: pitch.downstep_position,
                     devoiced_sounds: pitch.devoiced_sounds.clone(),
                     nasal_sounds: pitch.nasal_sounds.clone(),
@@ -2177,14 +2092,8 @@ impl TermInfo {
             .clone()
             .into_iter()
             .map(|x| {
-                let (reading, ipa) = x.info;
-                Ipa {
-                    reading,
-                    ipa,
-                    source: dict
-                        .lookup_source_info(x.source_id)
-                        .expect("source must exist here"),
-                }
+                let (reading, ipa) = x;
+                Ipa { reading, ipa }
             })
             .collect();
 
@@ -2200,7 +2109,6 @@ impl TermInfo {
                 tags: term_info_inner
                     .definition_tags
                     .iter()
-                    .filter(|y| y.unique_id == x.unique_id)
                     .map(|y| {
                         let tag_info = dict
                             .lookup_tag_inner(TagInfoIndex {
@@ -2246,7 +2154,6 @@ pub struct Ipa {
     reading: String,
     /// The IPA transcription
     ipa: String,
-    source: SourceInfo,
 }
 
 /// Pitch information for a term
@@ -2260,7 +2167,6 @@ pub struct Pitch {
     devoiced_sounds: Vec<u32>,
     /// The positions of nasal sounds in the reading
     nasal_sounds: Vec<u32>,
-    source: SourceInfo,
 }
 
 impl Pitch {
@@ -2336,7 +2242,6 @@ pub struct TagInfo {
 pub struct Reading {
     /// The reading
     pub reading: String,
-    source: SourceInfo,
 }
 
 /// Frequency information for a kanji character or term
