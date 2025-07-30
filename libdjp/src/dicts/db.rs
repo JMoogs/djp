@@ -59,7 +59,7 @@ impl SledType for VocabStore {
 
 /// A module for merge operations on sled database entries
 pub mod merges {
-    use crate::dicts::{KanjiInfoInner, TermInfoInner};
+    use crate::dicts::{KanjiInfoInner, TermInfoInner, VocabStore};
 
     use super::SledType;
 
@@ -91,6 +91,22 @@ pub mod merges {
                 let mut old = TermInfoInner::from_sled(old);
                 old.merge(new);
                 return Some(old.to_sled());
+            }
+        }
+    }
+
+    pub(crate) fn vocab_store_merge_operator(
+        _key: &[u8],
+        old_value: Option<&[u8]>,
+        new_value: &[u8],
+    ) -> Option<Vec<u8>> {
+        match old_value {
+            None => Some(new_value.to_vec()),
+            Some(old) => {
+                let mut old_store = VocabStore::from_sled(old);
+                let new_store = VocabStore::from_sled(new_value);
+                old_store.merge(new_store);
+                return Some(old_store.to_sled());
             }
         }
     }

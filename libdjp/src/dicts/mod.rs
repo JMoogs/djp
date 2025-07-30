@@ -13,6 +13,7 @@ mod source;
 /// Module for handling dictionaries based on the Yomitan format
 mod yomitan;
 
+use crate::dicts::source::SourcedInfo;
 use db::SledType;
 use serde::{Deserialize, Serialize};
 use sled::Tree;
@@ -231,6 +232,20 @@ impl Dictionary {
             .set_merge_operator(db::merges::kanji_merge_operator);
         dict.terms
             .set_merge_operator(db::merges::term_merge_operator);
+
+        // Index merge operators
+        dict.index
+            .kanji_by_reading
+            .set_merge_operator(db::merges::vocab_store_merge_operator);
+        dict.index
+            .kanji_by_meaning
+            .set_merge_operator(db::merges::vocab_store_merge_operator);
+        dict.index
+            .terms_by_reading
+            .set_merge_operator(db::merges::vocab_store_merge_operator);
+        dict.index
+            .terms_by_meaning
+            .set_merge_operator(db::merges::vocab_store_merge_operator);
 
         return Ok(dict);
     }
@@ -510,13 +525,29 @@ impl Dictionary {
     }
 
     /// Add a Yomitan dictionary to the collection
-    pub fn with_yomitan(mut self, dict: YomitanDict) -> Result<Self, DictionaryError> {
-        self.add_yomitan(dict)?;
-        Ok(self)
+    pub fn add_yomitan(&mut self, dict: YomitanDict) -> Result<(), DictionaryError> {
+        self.add_yomitan_inner(dict)?;
+        self.update_index();
+        Ok(())
+    }
+
+    /// Add multiple Yomitan dictionaries to the collection
+    ///
+    /// This is more efficient than calling `add_yomitan` multiple times, as it only updates the index once at the end.
+    pub fn add_yomitan_multiple(&mut self, dicts: Vec<YomitanDict>) -> Result<(), DictionaryError> {
+        for dict in dicts {
+            self.add_yomitan_inner(dict)?;
+        }
+        self.update_index();
+        Ok(())
     }
 
     /// Add a Yomitan dictionary to the collection
-    pub fn add_yomitan(&mut self, dict: YomitanDict) -> Result<(), DictionaryError> {
+    ///
+    /// This function doesn't update the index - use `add_yomitan` instead for that purpose.
+    /// This function is useful for when adding multiple dictionaries at once so that the index
+    /// can be updated only once at the end.
+    fn add_yomitan_inner(&mut self, dict: YomitanDict) -> Result<(), DictionaryError> {
         // Add the source info
         let source_info = dict.index.to_source_info(self);
 
@@ -602,15 +633,12 @@ impl Dictionary {
         }
 
         tracing::info!("Added Yomitan dictionary '{}'", source_info.title,);
-
-        self.update_index();
-
         Ok(())
     }
 
     /// Remove a dictionary from the collection by its source ID
     ///
-    /// Certain fields don't have dictionary source IDs to save on memory, so this function is
+    /// Certain fields don't have dictionary source IDs saved, so this function is
     /// unable to remove those fields.
     ///
     /// To completely remove a dictionary the collection must be rebuilt entirely
@@ -715,6 +743,10 @@ impl Dictionary {
     }
 
     /// Update the indexes for the dictionary
+    ///
+    /// Note that this function does not clear the indexes beforehand, so it should only be called
+    /// when dictionaries are first added.
+    /// In any other case, prefer to use `rebuild_index` instead.
     fn update_index(&mut self) {
         self.kanji.iter().for_each(|x| {
             if let Ok((character, details)) = x {
@@ -726,51 +758,19 @@ impl Dictionary {
                     .map(|s| crate::utils::all_to_hiragana(s))
                     .for_each(|r| {
                         if let Some(reading) = r {
-                            let r = self.index.kanji_by_reading.get(&reading).unwrap();
-                            match r {
-                                None => {
-                                    self.index
-                                        .kanji_by_reading
-                                        .insert(
-                                            reading,
-                                            VocabStore::from(vec![character.clone()]).to_sled(),
-                                        )
-                                        .unwrap();
-                                }
-                                Some(v) => {
-                                    let mut v = VocabStore::from_sled(&v);
-                                    v.push(character.clone());
-                                    self.index
-                                        .kanji_by_reading
-                                        .insert(reading, v.to_sled())
-                                        .unwrap();
-                                }
-                            }
+                            self.index
+                                .kanji_by_reading
+                                .merge(reading, VocabStore::single(&character).to_sled())
+                                .expect("merge function should be set");
                         }
                     });
 
                 details.meanings.iter().for_each(|meaning| {
                     let prepared_meaning = prepare_for_indexing(&meaning.info);
-                    let r = self.index.kanji_by_meaning.get(&prepared_meaning).unwrap();
-                    match r {
-                        None => {
-                            self.index
-                                .kanji_by_meaning
-                                .insert(
-                                    prepared_meaning.clone(),
-                                    VocabStore::from(vec![character.clone()]).to_sled(),
-                                )
-                                .unwrap();
-                        }
-                        Some(v) => {
-                            let mut v = VocabStore::from_sled(&v);
-                            v.push(character.clone());
-                            self.index
-                                .kanji_by_meaning
-                                .insert(prepared_meaning.clone(), v.to_sled())
-                                .unwrap();
-                        }
-                    }
+                    self.index
+                        .kanji_by_meaning
+                        .merge(prepared_meaning, VocabStore::single(&character).to_sled())
+                        .expect("merge function should be set");
                 })
             }
         });
@@ -785,52 +785,20 @@ impl Dictionary {
                     .map(|s| crate::utils::all_to_hiragana(s))
                     .for_each(|r| {
                         if let Some(reading) = r {
-                            let r = self.index.terms_by_reading.get(&reading).unwrap();
-                            match r {
-                                None => {
-                                    self.index
-                                        .terms_by_reading
-                                        .insert(
-                                            reading,
-                                            VocabStore::from(vec![term.clone()]).to_sled(),
-                                        )
-                                        .unwrap();
-                                }
-                                Some(v) => {
-                                    let mut v = VocabStore::from_sled(&v);
-                                    v.push(term.clone());
-                                    self.index
-                                        .terms_by_reading
-                                        .insert(reading, v.to_sled())
-                                        .unwrap();
-                                }
-                            }
+                            self.index
+                                .terms_by_reading
+                                .merge(reading, VocabStore::single(&term).to_sled())
+                                .expect("merge function should be set");
                         }
                     });
 
                 details.definitions.iter().for_each(|definition| {
                     if let TermDefinition::Simple(s) = &definition.info {
                         let prepared_meaning = prepare_for_indexing(s);
-                        let r = self.index.terms_by_meaning.get(&prepared_meaning).unwrap();
-                        match r {
-                            None => {
-                                self.index
-                                    .terms_by_meaning
-                                    .insert(
-                                        prepared_meaning,
-                                        VocabStore::from(vec![term.clone()]).to_sled(),
-                                    )
-                                    .unwrap();
-                            }
-                            Some(v) => {
-                                let mut v = VocabStore::from_sled(&v);
-                                v.push(term.clone());
-                                self.index
-                                    .terms_by_meaning
-                                    .insert(prepared_meaning, v.to_sled())
-                                    .unwrap();
-                            }
-                        }
+                        self.index
+                            .terms_by_meaning
+                            .merge(prepared_meaning, VocabStore::single(&term).to_sled())
+                            .expect("merge function should be set");
                     }
                 })
             }
@@ -891,44 +859,6 @@ impl yomitan::DictionaryIndex {
             description: self.description,
             frequency_mode: self.frequency_mode,
         }
-    }
-}
-
-/// A wrapper around a piece of information that includes the source
-#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
-struct SourcedInfo<T> {
-    info: T,
-    source_id: SourceID,
-}
-
-impl<T> SourcedInfo<T> {
-    fn get_source_id(&self) -> SourceID {
-        self.source_id
-    }
-
-    fn get_source_info<'a>(&self, dict: &Dictionary) -> Option<DictionarySourceInfo> {
-        dict.lookup_source_info_inner(self.source_id)
-    }
-}
-
-/// Implement Debug for SourcedInfo that only prints the info
-impl<T: Debug> Debug for SourcedInfo<T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        Debug::fmt(&self.info, f)
-    }
-}
-
-impl<T> Deref for SourcedInfo<T> {
-    type Target = T;
-
-    fn deref(&self) -> &Self::Target {
-        &self.info
-    }
-}
-
-impl<T> DerefMut for SourcedInfo<T> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.info
     }
 }
 
@@ -1005,6 +935,8 @@ impl KanjiInfoInner {
         c
     }
 
+    /// Get the readings of the kanji, both onyomi and kunyomi
+    #[inline]
     fn get_readings(&self) -> Vec<&str> {
         self.onyomi
             .iter()
@@ -2296,6 +2228,19 @@ pub struct Meaning {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct VocabStore(Vec<String>);
+
+impl VocabStore {
+    /// Merges two `VocabStore` instances by extending the current store with the other and removing duplicates.
+    pub fn merge(&mut self, other: Self) {
+        self.0.extend(other.0);
+        self.0.sort();
+        self.0.dedup();
+    }
+
+    pub fn single(s: &str) -> Self {
+        VocabStore(vec![s.to_string()])
+    }
+}
 
 impl From<Vec<String>> for VocabStore {
     fn from(v: Vec<String>) -> Self {
