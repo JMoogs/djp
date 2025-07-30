@@ -1,5 +1,7 @@
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::Path;
 use thiserror::Error;
 
@@ -21,6 +23,8 @@ pub enum DictError {
     FileNotFound,
     #[error("the dictionary has no index file")]
     NoIndexFile,
+    #[error("the dictionary has more than one index file")]
+    MultipleIndexFiles,
     #[error("failed to serialize dictionary: {0}")]
     SerializationError(#[from] serde_json::Error),
     #[error("IO error: {0}")]
@@ -31,12 +35,64 @@ pub enum DictError {
 
 impl YomitanDict {
     /// Create a new dictionary from a yomitan zip file
+    ///
+    /// This function is parallelized and may use about 50-70mb of memory for a dictionary such as JMDict.
+    // TODO: Add loading for assets (images) that may be used within the dictionary.
     pub fn from_zip<P: AsRef<Path>>(file: P) -> Result<Self, DictError> {
-        let file = file.as_ref();
-        tracing::info!("Loading Yomitan dictionary from zip file: {:?}", file);
-        // Read the contents of the zip file
-        let file = std::fs::File::open(file)?;
+        let file_path = file.as_ref();
+        tracing::info!("Loading Yomitan dictionary from zip file: {:?}", file_path);
+
+        let file = std::fs::File::open(file_path)?;
         let mut archive = zip::ZipArchive::new(file)?;
+
+        // Name, Contents
+        let mut json_files_data: Vec<(String, Vec<u8>)> = Vec::new();
+
+        for i in 0..archive.len() {
+            let mut file = archive.by_index(i)?;
+            if file.is_file() && file.name().ends_with(".json") {
+                let mut contents = Vec::new();
+                file.read_to_end(&mut contents)?;
+                let name = file.name().to_string();
+                json_files_data.push((name, contents));
+            } else {
+                tracing::debug!("Skipping non-JSON file: {}", file.name());
+            }
+        }
+
+        let parsed: Vec<Result<YomitanDictParseType, DictError>> = json_files_data
+            .par_iter()
+            .map(|(name, contents)| {
+                if name == "index.json" {
+                    Ok(YomitanDictParseType::Index(serde_json::from_slice(
+                        contents,
+                    )?))
+                } else if name.starts_with("kanji_bank") {
+                    Ok(YomitanDictParseType::KanjiBank(serde_json::from_slice(
+                        contents,
+                    )?))
+                } else if name.starts_with("kanji_meta") {
+                    Ok(YomitanDictParseType::KanjiMetaBank(serde_json::from_slice(
+                        contents,
+                    )?))
+                } else if name.starts_with("tag") {
+                    Ok(YomitanDictParseType::TagBank(serde_json::from_slice(
+                        contents,
+                    )?))
+                } else if name.starts_with("term_bank") {
+                    Ok(YomitanDictParseType::TermBank(serde_json::from_slice(
+                        contents,
+                    )?))
+                } else if name.starts_with("term_meta") {
+                    Ok(YomitanDictParseType::TermMetaBank(serde_json::from_slice(
+                        contents,
+                    )?))
+                } else {
+                    tracing::debug!("Skipping unrecognized file: {}", name);
+                    Ok(YomitanDictParseType::Unknown)
+                }
+            })
+            .collect();
 
         let mut index: Option<DictionaryIndex> = None;
         let mut kanji_banks = Vec::new();
@@ -45,85 +101,62 @@ impl YomitanDict {
         let mut term_banks = Vec::new();
         let mut term_meta_banks = Vec::new();
 
-        for i in 0..archive.len() {
-            let file = archive.by_index(i)?;
-            // Skip any non-JSON files
-            if !file.is_file() || !file.name().ends_with(".json") {
-                continue;
-            }
-
-            // Classify the file based on its name
-            if file.name() == "index.json" {
-                index = Some(serde_json::from_reader(file)?);
-            } else if file.name().starts_with("kanji_bank") {
-                let kanji_bank: KanjiBank = serde_json::from_reader(file)?;
-                kanji_banks.push(kanji_bank);
-            } else if file.name().starts_with("kanji_meta") {
-                let kanji_meta_bank: KanjiMetaBank = serde_json::from_reader(file)?;
-                kanji_meta_banks.push(kanji_meta_bank);
-            } else if file.name().starts_with("tag") {
-                let tag_bank: TagBank = serde_json::from_reader(file)?;
-                tag_banks.push(tag_bank);
-            } else if file.name().starts_with("term_bank") {
-                let term_bank: TermBank = serde_json::from_reader(file)?;
-                term_banks.push(term_bank);
-            } else if file.name().starts_with("term_meta") {
-                let term_meta_bank: TermMetaBank = serde_json::from_reader(file)?;
-                term_meta_banks.push(term_meta_bank);
+        for res in parsed {
+            match res? {
+                YomitanDictParseType::Index(dictionary_index) => {
+                    if index.is_some() {
+                        return Err(DictError::MultipleIndexFiles);
+                    } else {
+                        index = Some(dictionary_index);
+                    }
+                }
+                YomitanDictParseType::KanjiBank(kanji_bank) => {
+                    kanji_banks.extend(kanji_bank.0);
+                }
+                YomitanDictParseType::KanjiMetaBank(kanji_meta_bank) => {
+                    kanji_meta_banks.extend(kanji_meta_bank.0);
+                }
+                YomitanDictParseType::TagBank(tag_bank) => {
+                    tag_banks.extend(tag_bank.0);
+                }
+                YomitanDictParseType::TermBank(term_bank) => {
+                    term_banks.extend(term_bank.0);
+                }
+                YomitanDictParseType::TermMetaBank(term_meta_bank) => {
+                    term_meta_banks.extend(term_meta_bank.0);
+                }
+                YomitanDictParseType::Unknown => (),
             }
         }
 
         if index.is_none() {
             return Err(DictError::NoIndexFile);
-        } else {
-            // Join all the banks into a single bank
-            let kanji_bank =
-                KanjiBank(kanji_banks.into_iter().fold(Vec::new(), |mut acc, bank| {
-                    acc.extend(bank.0);
-                    acc
-                }));
-
-            let kanji_meta_bank = KanjiMetaBank(kanji_meta_banks.into_iter().fold(
-                Vec::new(),
-                |mut acc, bank| {
-                    acc.extend(bank.0);
-                    acc
-                },
-            ));
-
-            let tag_bank = TagBank(tag_banks.into_iter().fold(Vec::new(), |mut acc, bank| {
-                acc.extend(bank.0);
-                acc
-            }));
-
-            let term_bank = TermBank(term_banks.into_iter().fold(Vec::new(), |mut acc, bank| {
-                acc.extend(bank.0);
-                acc
-            }));
-
-            let term_meta_bank = TermMetaBank(term_meta_banks.into_iter().fold(
-                Vec::new(),
-                |mut acc, bank| {
-                    acc.extend(bank.0);
-                    acc
-                },
-            ));
-
-            tracing::info!(
-                "Loaded Yomitan dictionary: {}",
-                index.as_ref().unwrap().title
-            );
-
-            Ok(Self {
-                index: index.unwrap(),
-                kanji_bank,
-                kanji_meta_bank,
-                tag_bank,
-                term_bank,
-                term_meta_bank,
-            })
         }
+
+        tracing::info!(
+            "Loaded Yomitan dictionary: {}",
+            index.as_ref().unwrap().title
+        );
+
+        Ok(Self {
+            index: index.unwrap(),
+            kanji_bank: KanjiBank(kanji_banks),
+            kanji_meta_bank: KanjiMetaBank(kanji_meta_banks),
+            tag_bank: TagBank(tag_banks),
+            term_bank: TermBank(term_banks),
+            term_meta_bank: TermMetaBank(term_meta_banks),
+        })
     }
+}
+
+enum YomitanDictParseType {
+    Index(DictionaryIndex),
+    KanjiBank(KanjiBank),
+    KanjiMetaBank(KanjiMetaBank),
+    TagBank(TagBank),
+    TermBank(TermBank),
+    TermMetaBank(TermMetaBank),
+    Unknown,
 }
 
 /// https://github.com/yomidevs/yomitan/blob/master/ext/data/schemas/dictionary-index-schema.json
