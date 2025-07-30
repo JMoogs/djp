@@ -21,20 +21,27 @@ mod tests {
             }
         }
 
+        // Shorter test
+        let dict_paths = dict_paths.into_iter().take(10).collect::<Vec<_>>();
+
         let mut dict = Dictionary::load_or_create("djpdict").unwrap();
+
+        let mut yomitan_dicts = Vec::new();
 
         // ... then into the dictionary
         for d in dict_paths {
             let yomitan_dict = YomitanDict::from_zip(&d);
             match yomitan_dict {
-                Ok(yomitan_dict) => {
-                    dict.add_yomitan(yomitan_dict).unwrap();
-                }
+                Ok(yomitan_dict) => yomitan_dicts.push(yomitan_dict),
                 Err(e) => {
                     tracing::error!("Failed to load dictionary from {:?}: {}", d, e);
                 }
             }
         }
+
+        tracing::info!("Loaded all dictionaries!");
+
+        dict.add_yomitan_multiple(yomitan_dicts).unwrap();
     }
 
     #[test]

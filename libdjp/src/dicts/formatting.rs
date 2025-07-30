@@ -1,5 +1,5 @@
 use super::{
-    ComplexContent, ComplexContentType, Frequency, Meaning, Reading, TermDefinition, TermMeaning,
+    ComplexContent, ComplexContentType, Frequency, Meaning, TermDefinition, TermMeaning,
     yomitan::Style,
 };
 //
@@ -326,12 +326,6 @@ impl ToHtml for String {
 }
 
 // --- Specific Type Implementations ---
-
-impl ToHtml for Reading {
-    fn to_html(&self) -> String {
-        self.reading.to_html()
-    }
-}
 
 impl ToHtml for Meaning {
     fn to_html(&self) -> String {

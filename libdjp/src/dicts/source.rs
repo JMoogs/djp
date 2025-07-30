@@ -1,3 +1,4 @@
+use bincode::{Decode, Encode};
 use serde::{Deserialize, Serialize};
 
 use crate::dicts::{DeinflectionRule, Frequency, Meaning, SourceID, TagInfo, TermMeaning};
@@ -5,7 +6,7 @@ use crate::dicts::{DeinflectionRule, Frequency, Meaning, SourceID, TagInfo, Term
 use super::{Dictionary, DictionarySourceInfo};
 
 /// A wrapper around a piece of information that includes the source
-#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash, Encode, Decode)]
 pub(crate) struct SourcedInfo<T> {
     pub(crate) info: T,
     pub(crate) source_id: SourceID,

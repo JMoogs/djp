@@ -1,3 +1,4 @@
+use bincode::{Decode, Encode};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::HashMap;
@@ -491,7 +492,9 @@ pub(crate) struct TableTag {
     pub(crate) style: Option<Style>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Hash)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Hash, Encode, Decode,
+)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Style {
     #[serde(default = "serde_return_normal")]
@@ -561,7 +564,9 @@ pub(crate) struct Style {
     pub(crate) list_style_type: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Hash)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Hash, Encode, Decode,
+)]
 #[serde(untagged)]
 pub(crate) enum DecorationLine {
     Single(String),
@@ -583,7 +588,7 @@ impl DecorationLine {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, PartialOrd, Serialize, Deserialize, Encode, Decode)]
 #[serde(untagged)]
 pub(crate) enum NumberOrString {
     Number(f64),

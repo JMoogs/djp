@@ -14,15 +14,11 @@ mod source;
 mod yomitan;
 
 use crate::dicts::source::SourcedInfo;
-use db::SledType;
+use bincode::{Decode, Encode};
+use db::BinaryType;
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
-use sled::Tree;
-use std::{
-    collections::HashMap,
-    fmt::Debug,
-    ops::{Deref, DerefMut},
-    path::PathBuf,
-};
+use std::{collections::HashMap, fmt::Debug, path::PathBuf};
 use yomitan::{
     ContentNode, DetailedTermDefinition, KanjiCharacter, StructuredContent, YTTermDefinition,
 };
@@ -37,16 +33,12 @@ pub use yomitan::YomitanDict;
 pub enum DictionaryError {
     #[error("Serialization error: {0}")]
     SerializationError(#[from] serde_json::Error),
-
     #[error("IO error: {0}")]
     IoError(#[from] std::io::Error),
-
-    #[error("Sled error: {0}")]
-    SledError(#[from] sled::Error),
-
+    #[error("SQlite error: {0}")]
+    SQLiteError(#[from] rusqlite::Error),
     #[error("The path is invalid or does not exist")]
     InvalidPath,
-
     #[error("Yomitan dictionary error: {0}")]
     YomitanError(#[from] yomitan::DictError),
 }
@@ -64,7 +56,9 @@ pub enum FrequencyMode {
 }
 
 /// An ID that is unique to a source, used to identify the source of a piece of information
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord, Encode, Decode,
+)]
 pub struct SourceID(u16);
 
 impl SourceID {
@@ -121,28 +115,28 @@ impl DictionaryMetadata {
 /// A set of dictionaries that can be used to look up kanji and terms
 #[derive(Debug)]
 pub struct Dictionary {
+    /// Dictionary Metadata
     metadata: DictionaryMetadata,
-    /// The metadata of each source dictionary stored behind the ID of the source dictionary
+    /// The Sqlite database connection
+    database: Connection,
+    // The metadata of each source dictionary stored behind the ID of the source dictionary
     // kanji: HashMap<String, KanjiInfoInner>,
-    kanji: Tree,
+    // kanji: Tree,
     // terms: HashMap<String, TermInfoInner>,
-    terms: Tree,
-    /// Indexed by tag name and source ID
+    // terms: Tree,
+    // Indexed by tag name and source ID
     // tag_info: HashMap<(String, SourceID), TagInfoInner>,
-    tag_info: Tree,
-    /// The backing database
-    backing_db: sled::Db,
-    index: Index,
+    // tag_info: Tree,
 }
 
-/// Key: reading/meaning, Value: Vec<kanji/term>
-#[derive(Debug)]
-struct Index {
-    kanji_by_reading: Tree,
-    kanji_by_meaning: Tree,
-    terms_by_reading: Tree,
-    terms_by_meaning: Tree,
-}
+// /// Key: reading/meaning, Value: Vec<kanji/term>
+// #[derive(Debug)]
+// struct Index {
+//     kanji_by_reading: Tree,
+//     kanji_by_meaning: Tree,
+//     terms_by_reading: Tree,
+//     terms_by_meaning: Tree,
+// }
 
 impl Dictionary {
     /// Get the metadata of the dictionary
@@ -188,9 +182,9 @@ impl Dictionary {
             return false;
         };
 
-        // Check we have a sled database file
-        let sled_path = path.as_ref().join("dictionary.sled");
-        if !sled_path.exists() {
+        // Check we have an sqlite database
+        let db_path = path.as_ref().join("dictionary.sqlite");
+        if !db_path.exists() {
             return false;
         };
 
@@ -205,47 +199,19 @@ impl Dictionary {
         }
 
         let metadata_path = path.as_ref().join("metadata.json");
-        let sled_path = path.as_ref().join("dictionary.sled");
+        let database_path = path.as_ref().join("dictionary.sqlite");
 
         let metadata = std::fs::read_to_string(&metadata_path)?;
         let metadata: DictionaryMetadata = serde_json::from_str(&metadata)?;
 
-        let backing_db = sled::open(sled_path)?;
+        let db = Connection::open(&database_path)?;
 
         tracing::info!("Loaded dictionary from {}", path.as_ref().display());
 
         let dict = Dictionary {
             metadata,
-            kanji: backing_db.open_tree("kanji")?,
-            terms: backing_db.open_tree("terms")?,
-            tag_info: backing_db.open_tree("tag_info")?,
-            index: Index {
-                kanji_by_reading: backing_db.open_tree("kanji_by_reading")?,
-                kanji_by_meaning: backing_db.open_tree("kanji_by_meaning")?,
-                terms_by_reading: backing_db.open_tree("terms_by_reading")?,
-                terms_by_meaning: backing_db.open_tree("terms_by_meaning")?,
-            },
-            backing_db,
+            database: db,
         };
-
-        dict.kanji
-            .set_merge_operator(db::merges::kanji_merge_operator);
-        dict.terms
-            .set_merge_operator(db::merges::term_merge_operator);
-
-        // Index merge operators
-        dict.index
-            .kanji_by_reading
-            .set_merge_operator(db::merges::vocab_store_merge_operator);
-        dict.index
-            .kanji_by_meaning
-            .set_merge_operator(db::merges::vocab_store_merge_operator);
-        dict.index
-            .terms_by_reading
-            .set_merge_operator(db::merges::vocab_store_merge_operator);
-        dict.index
-            .terms_by_meaning
-            .set_merge_operator(db::merges::vocab_store_merge_operator);
 
         return Ok(dict);
     }
@@ -268,30 +234,14 @@ impl Dictionary {
             serde_json::to_string_pretty(&metadata).unwrap(),
         )?;
 
-        // Create the sled database
-        let sled_path = path.as_ref().join("dictionary.sled");
-        let backing_db = sled::open(sled_path)?;
+        // Create the database
+        let database_path = path.as_ref().join("dictionary.sqlite");
+        let database = Connection::open(&database_path)?;
+        db::init_database(&database)?;
 
         tracing::info!("Created new dictionary at {}", path.as_ref().display());
 
-        let dict = Dictionary {
-            metadata,
-            kanji: backing_db.open_tree("kanji")?,
-            terms: backing_db.open_tree("terms")?,
-            tag_info: backing_db.open_tree("tag_info")?,
-            index: Index {
-                kanji_by_reading: backing_db.open_tree("kanji_by_reading")?,
-                kanji_by_meaning: backing_db.open_tree("kanji_by_meaning")?,
-                terms_by_reading: backing_db.open_tree("terms_by_reading")?,
-                terms_by_meaning: backing_db.open_tree("terms_by_meaning")?,
-            },
-            backing_db,
-        };
-
-        dict.kanji
-            .set_merge_operator(db::merges::kanji_merge_operator);
-        dict.terms
-            .set_merge_operator(db::merges::term_merge_operator);
+        let dict = Dictionary { metadata, database };
 
         return Ok(dict);
     }
@@ -300,7 +250,8 @@ impl Dictionary {
     ///
     /// This function will only return exact matches for the character, and not any readings
     pub fn lookup_kanji(&self, character: char) -> Option<KanjiInfo> {
-        KanjiInfo::from_dict(self, character)
+        let inner = self.lookup_kanji_inner(character)?;
+        Some(KanjiInfo::from_inner(self, inner))
     }
 
     /// Lookup a kanji character by its reading
@@ -311,124 +262,57 @@ impl Dictionary {
         let Some(reading) = crate::utils::all_to_hiragana(reading) else {
             return Vec::new();
         };
-        let Some(v) = self
-            .index
-            .kanji_by_reading
-            .get(reading)
-            .unwrap()
-            .map(|x| VocabStore::from_sled(&x))
-        else {
-            return Vec::new();
-        };
 
-        // We know that we only have kanji characters in this vector so we can safely convert to
-        // char
+        let kanji: Vec<KanjiInfoInner> =
+            db::get_kanji_with_reading(&self.database, &reading).expect("Database error");
 
-        v.iter()
-            .map(|x| {
-                x.chars()
-                    .next()
-                    .expect("We should have a single character vector at this point")
-            })
-            .map(|x| self.lookup_kanji(x))
-            .filter(Option::is_some)
-            .map(Option::unwrap)
+        kanji
+            .into_iter()
+            .map(|x| KanjiInfo::from_inner(self, x))
             .collect()
     }
 
     /// Lookup a kanji character by its meaning in English
     pub fn lookup_kanji_by_meaning(&self, meaning: &str) -> Vec<KanjiInfo> {
         let meaning = prepare_for_indexing(meaning);
-        let Some(v) = self
-            .index
-            .kanji_by_meaning
-            .get(meaning)
-            .unwrap()
-            .map(|x| VocabStore::from_sled(&x))
-        else {
-            return Vec::new();
-        };
 
-        // We know that we only have kanji characters in this vector so we can safely convert to
-        // char
+        let kanji: Vec<KanjiInfoInner> =
+            db::get_kanji_with_meaning(&self.database, &meaning).expect("Database error");
 
-        let results: Vec<KanjiInfo> = v
-            .iter()
-            .map(|x| {
-                x.chars()
-                    .next()
-                    .expect("We should have a single character vector at this point")
-            })
-            .map(|x| self.lookup_kanji(x))
-            .filter(Option::is_some)
-            .map(Option::unwrap)
-            .collect();
-
-        // For some reason this function can return multiple of the same entry so we need to
-        // deduplicate
-        let mut seen = std::collections::HashSet::new();
-        results
+        kanji
             .into_iter()
-            .filter(|x| seen.insert(x.clone()))
+            .map(|x| KanjiInfo::from_inner(self, x))
             .collect()
     }
 
     /// Lookup a term in the dictionary
     pub fn lookup_term(&self, term: &str) -> Option<TermInfo> {
-        TermInfo::from_dict(self, term)
+        let inner = self.lookup_term_inner(term)?;
+        Some(TermInfo::from_inner(self, inner))
     }
 
     pub fn lookup_term_by_reading(&self, term: &str) -> Vec<TermInfo> {
         let Some(term) = crate::utils::all_to_hiragana(term) else {
             return Vec::new();
         };
-        let Some(v) = self
-            .index
-            .terms_by_reading
-            .get(term)
-            .unwrap()
-            .map(|x| VocabStore::from_sled(&x))
-        else {
-            return Vec::new();
-        };
 
-        let results: Vec<TermInfo> = v
-            .iter()
-            .map(|x| self.lookup_term(&x))
-            .filter(Option::is_some)
-            .map(Option::unwrap)
-            .collect();
+        let terms: Vec<TermInfoInner> =
+            db::get_term_with_reading(&self.database, &term).expect("Database error");
 
-        let mut seen = std::collections::HashSet::new();
-        results
+        terms
             .into_iter()
-            .filter(|x| seen.insert(x.clone()))
+            .map(|x| TermInfo::from_inner(self, x))
             .collect()
     }
 
     pub fn lookup_term_by_meaning(&self, term: &str) -> Vec<TermInfo> {
         let term = prepare_for_indexing(term);
-        let Some(v) = self
-            .index
-            .terms_by_meaning
-            .get(term)
-            .unwrap()
-            .map(|x| VocabStore::from_sled(&x))
-        else {
-            return Vec::new();
-        };
+        let terms: Vec<TermInfoInner> =
+            db::get_term_with_meaning(&self.database, &term).expect("Database error");
 
-        let results: Vec<TermInfo> = v
-            .iter()
-            .map(|x| self.lookup_term(&x))
-            .filter(Option::is_some)
-            .map(Option::unwrap)
-            .collect();
-
-        let mut seen = std::collections::HashSet::new();
-        results
+        terms
             .into_iter()
-            .filter(|x| seen.insert(x.clone()))
+            .map(|x| TermInfo::from_inner(self, x))
             .collect()
     }
 
@@ -504,24 +388,18 @@ impl Dictionary {
     }
 
     fn lookup_kanji_inner(&self, character: char) -> Option<KanjiInfoInner> {
-        self.kanji
-            .get(character.to_string())
-            .ok()?
-            .map(|x| KanjiInfoInner::from_sled(&x))
+        Some(db::get_kanji(&self.database, &character.to_string()).expect("database error")?)
     }
 
     fn lookup_term_inner(&self, term: &str) -> Option<TermInfoInner> {
-        self.terms
-            .get(term)
-            .ok()?
-            .map(|x| TermInfoInner::from_sled(&x))
+        Some(db::get_term(&self.database, term).expect("database error")?)
     }
 
     fn lookup_tag_inner(&self, tag_index: TagInfoIndex) -> Option<TagInfoInner> {
-        self.tag_info
-            .get(&tag_index.to_sled())
-            .ok()?
-            .map(|x| TagInfoInner::from_sled(&x))
+        Some(
+            db::get_tag(&self.database, tag_index.source_id, &tag_index.tag_name)
+                .expect("database error")?,
+        )
     }
 
     /// Add a Yomitan dictionary to the collection
@@ -569,22 +447,21 @@ impl Dictionary {
         self.metadata.dictionaries.push(source_info.clone());
         self.metadata.save()?;
 
+        let tx = self
+            .database
+            .transaction()
+            .expect("Failed to begin transaction");
+
         // Add kanji data
         for kanji in dict.kanji_bank.0 {
-            let character = kanji.0.clone();
             let kanji_info = KanjiInfoInner::from_yomitan_kanji(source_id, kanji);
-            self.kanji
-                .merge(&character, kanji_info.to_sled())
-                .expect("Merge function should be set");
+            db::merge_kanji(&tx, kanji_info).expect("Database error while merging kanji");
         }
 
         // Add kanji meta data
         for kanji in dict.kanji_meta_bank.0 {
-            let character = kanji.0.clone();
             let kanji_info = KanjiInfoInner::from_yomitan_kanji_meta(source_id, kanji);
-            self.kanji
-                .merge(&character, kanji_info.to_sled())
-                .expect("Merge function should be set");
+            db::merge_kanji(&tx, kanji_info).expect("Database error while merging kanji");
         }
 
         // Add tag data
@@ -596,41 +473,32 @@ impl Dictionary {
             } else {
                 Some(description)
             };
-            self.tag_info
-                .insert(
-                    TagInfoIndex {
-                        tag_name: name.clone(),
-                        source_id,
-                    }
-                    .to_sled(),
-                    TagInfoInner {
-                        name,
-                        category,
-                        relevance,
-                        description,
-                    }
-                    .to_sled(),
-                )
-                .unwrap();
+            db::add_tag(
+                &tx,
+                source_id,
+                TagInfoInner {
+                    name,
+                    category,
+                    relevance,
+                    description,
+                },
+            )?;
         }
 
         // Add term data
         for term in dict.term_bank.0 {
-            let t = term.0.clone();
             let term_info = TermInfoInner::from_yomitan_term(source_id, term);
-            self.terms
-                .merge(&t, term_info.to_sled())
-                .expect("Merge function should be set");
+            db::merge_term(&tx, term_info).expect("Database error while merging term");
         }
 
         // Add term meta data
         for term in dict.term_meta_bank.0 {
-            let t = term.0.clone();
             let term_info = TermInfoInner::from_yomitan_term_meta(source_id, term);
-            self.terms
-                .merge(&t, term_info.to_sled())
-                .expect("Merge function should be set");
+            db::merge_term(&tx, term_info).expect("Database error while merging term");
         }
+
+        tx.commit()
+            .expect("Failed to commit transaction while adding Yomitan dictionary");
 
         tracing::info!("Added Yomitan dictionary '{}'", source_info.title,);
         Ok(())
@@ -649,87 +517,93 @@ impl Dictionary {
     pub fn remove_dict(&mut self, source_id: SourceID) -> Result<(), DictionaryError> {
         tracing::info!("Removing dictionary with ID {}", source_id.0);
 
-        // Remove the source info
+        let tx = self.database.transaction()?;
+
+        // Remove the source info from metadata
         self.metadata.dictionaries.retain(|x| x.id != source_id);
         self.metadata.save()?;
 
-        // Remove kanji data + kanji meta data
+        db::remove_tags_by_source_id(&tx, source_id)?;
 
-        self.kanji.iter().for_each(|x| {
-            if let Ok((character, details)) = x {
-                let character = String::from_utf8(character.to_vec()).unwrap();
-                let mut details = KanjiInfoInner::from_sled(&details);
-                details.tags.retain(|x| x.get_source_id() != source_id);
-                details.meanings.retain(|x| x.get_source_id() != source_id);
-                details
-                    .frequencies
-                    .retain(|x| x.get_source_id() != source_id);
+        // Update Kanji entries
+        let mut stmt_kanji = tx.prepare("SELECT kanji, data FROM Kanji")?;
+        let kanji_rows = stmt_kanji.query_map([], |row| {
+            let kanji_char: String = row.get(0)?;
+            let data: Vec<u8> = row.get(1)?;
+            Ok((kanji_char, KanjiInfoInner::from_binary(&data)))
+        })?;
 
-                if details.onyomi.is_empty()
-                    && details.kunyomi.is_empty()
-                    && details.tags.is_empty()
-                    && details.meanings.is_empty()
-                    && details.frequencies.is_empty()
-                {
-                    self.kanji.remove(&character).unwrap();
-                } else {
-                    self.kanji.insert(character, details.to_sled()).unwrap();
-                }
+        for result in kanji_rows {
+            let (character, mut details) = result?;
+
+            // Filter out sourced info from the removed dictionary
+            details.tags.retain(|x| x.source_id != source_id);
+            details.meanings.retain(|x| x.source_id != source_id);
+            details.frequencies.retain(|x| x.source_id != source_id);
+
+            if details.onyomi.is_empty()
+                && details.kunyomi.is_empty()
+                && details.tags.is_empty()
+                && details.meanings.is_empty()
+                && details.frequencies.is_empty()
+            {
+                tx.execute("DELETE FROM Kanji WHERE kanji = ?", [character])?;
+            } else {
+                tx.execute(
+                    "UPDATE Kanji SET data = ? WHERE kanji = ?",
+                    (details.to_binary(), character),
+                )?;
             }
-        });
+        }
 
-        // Remove tag data
+        std::mem::drop(stmt_kanji);
 
-        self.tag_info.iter().for_each(|x| {
-            if let Ok((key, _)) = x {
-                let tag_index = TagInfoIndex::from_sled(&key);
-                if tag_index.source_id == source_id {
-                    self.tag_info.remove(key).unwrap();
-                }
+        // Update Term entries
+        let mut stmt_terms = tx.prepare("SELECT term, data FROM Terms")?;
+        let term_rows = stmt_terms.query_map([], |row| {
+            let term_str: String = row.get(0)?;
+            let data: Vec<u8> = row.get(1)?;
+            Ok((term_str, TermInfoInner::from_binary(&data)))
+        })?;
+
+        for result in term_rows {
+            let (term, mut details) = result?;
+
+            // Filter out sourced info from the removed dictionary
+            details.definition_tags.retain(|x| x.source_id != source_id);
+            details.term_tags.retain(|x| x.source_id != source_id);
+            details
+                .deinflection_rules
+                .retain(|x| x.source_id != source_id);
+            details.definitions.retain(|x| x.source_id != source_id);
+            details.frequencies.retain(|x| x.source_id != source_id);
+            details.sort_info.retain(|x| x.source_id != source_id);
+
+            if details.readings.is_empty()
+                && details.definition_tags.is_empty()
+                && details.term_tags.is_empty()
+                && details.deinflection_rules.is_empty()
+                && details.definitions.is_empty()
+                && details.frequencies.is_empty()
+                && details.pitch.is_empty()
+                && details.ipa.is_empty()
+                && details.sort_info.is_empty()
+            {
+                tx.execute("DELETE FROM Terms WHERE term = ?", [term])?;
+            } else {
+                tx.execute(
+                    "UPDATE Terms SET data = ? WHERE term = ?",
+                    (details.to_binary(), term),
+                )?;
             }
-        });
+        }
 
-        // Remove term data + term meta data
+        std::mem::drop(stmt_terms);
 
-        self.terms.iter().for_each(|x| {
-            if let Ok((term, details)) = x {
-                let term = String::from_utf8(term.to_vec()).unwrap();
-                let mut details = TermInfoInner::from_sled(&details);
-                details
-                    .definition_tags
-                    .retain(|x| x.get_source_id() != source_id);
-                details.term_tags.retain(|x| x.get_source_id() != source_id);
-                details
-                    .deinflection_rules
-                    .retain(|x| x.get_source_id() != source_id);
-                details
-                    .definitions
-                    .retain(|x| x.get_source_id() != source_id);
-                details
-                    .frequencies
-                    .retain(|x| x.get_source_id() != source_id);
-                details.sort_info.retain(|x| x.get_source_id() != source_id);
-
-                if details.readings.is_empty()
-                    && details.definition_tags.is_empty()
-                    && details.term_tags.is_empty()
-                    && details.deinflection_rules.is_empty()
-                    && details.definitions.is_empty()
-                    && details.frequencies.is_empty()
-                    && details.pitch.is_empty()
-                    && details.ipa.is_empty()
-                    && details.sort_info.is_empty()
-                {
-                    self.terms.remove(&term).unwrap();
-                } else {
-                    self.terms.insert(term, details.to_sled()).unwrap();
-                }
-            }
-        });
-
+        tx.commit()?;
         tracing::info!("Removed dictionary with ID {}", source_id.0);
 
-        self.rebuild_index();
+        self.update_index();
 
         Ok(())
     }
@@ -744,82 +618,120 @@ impl Dictionary {
 
     /// Update the indexes for the dictionary
     ///
-    /// Note that this function does not clear the indexes beforehand, so it should only be called
-    /// when dictionaries are first added.
-    /// In any other case, prefer to use `rebuild_index` instead.
-    fn update_index(&mut self) {
-        self.kanji.iter().for_each(|x| {
-            if let Ok((character, details)) = x {
-                let character = String::from_utf8(character.to_vec()).unwrap();
-                let details = KanjiInfoInner::from_sled(&details);
-                details
-                    .get_readings()
-                    .iter()
-                    .map(|s| crate::utils::all_to_hiragana(s))
-                    .for_each(|r| {
-                        if let Some(reading) = r {
-                            self.index
-                                .kanji_by_reading
-                                .merge(reading, VocabStore::single(&character).to_sled())
-                                .expect("merge function should be set");
-                        }
-                    });
+    /// This function will clear all existing indexes and rebuild them from the current dictionary data.
+    /// This function is typically called automatically and should generally not be required
+    pub fn update_index(&mut self) {
+        tracing::info!("Building Index");
+        // Begin a new transaction for efficiency
+        let tx = self
+            .database
+            .transaction()
+            .expect("Failed to begin transaction");
 
-                details.meanings.iter().for_each(|meaning| {
-                    let prepared_meaning = prepare_for_indexing(&meaning.info);
-                    self.index
-                        .kanji_by_meaning
-                        .merge(prepared_meaning, VocabStore::single(&character).to_sled())
-                        .expect("merge function should be set");
-                })
+        // Clear existing indexes within the transaction
+        db::clear_all_indexes(&tx).expect("Failed to clear indexes");
+
+        tracing::info!("Cleared existing indexes");
+
+        // Process Kanji entries
+        let mut stmt_kanji = tx
+            .prepare("SELECT kanji, data FROM Kanji")
+            .expect("Failed to prepare kanji select statement");
+        let kanji_rows = stmt_kanji
+            .query_map([], |row| {
+                let kanji_char: String = row.get(0)?;
+                let data: Vec<u8> = row.get(1)?;
+                Ok((kanji_char, KanjiInfoInner::from_binary(&data)))
+            })
+            .expect("Failed to query kanji");
+
+        for result in kanji_rows {
+            let (character, details) = result.expect("Failed to get kanji row");
+
+            // Index by reading
+            for reading_str in details.get_readings() {
+                if let Some(reading) = crate::utils::all_to_hiragana(reading_str) {
+                    db::merge_index(
+                        &tx,
+                        db::IndexType::KanjiByReading,
+                        &reading,
+                        vec![character.clone()],
+                    )
+                    .expect("Failed to merge kanji by reading index");
+                }
             }
-        });
 
-        self.terms.iter().for_each(|x| {
-            if let Ok((term, details)) = x {
-                let term = String::from_utf8(term.to_vec()).unwrap();
-                let details = TermInfoInner::from_sled(&details);
-                details
-                    .readings
-                    .iter()
-                    .map(|s| crate::utils::all_to_hiragana(s))
-                    .for_each(|r| {
-                        if let Some(reading) = r {
-                            self.index
-                                .terms_by_reading
-                                .merge(reading, VocabStore::single(&term).to_sled())
-                                .expect("merge function should be set");
-                        }
-                    });
-
-                details.definitions.iter().for_each(|definition| {
-                    if let TermDefinition::Simple(s) = &definition.info {
-                        let prepared_meaning = prepare_for_indexing(s);
-                        self.index
-                            .terms_by_meaning
-                            .merge(prepared_meaning, VocabStore::single(&term).to_sled())
-                            .expect("merge function should be set");
-                    }
-                })
+            // Index by meaning
+            for meaning_info in details.meanings {
+                let prepared_meaning = prepare_for_indexing(&meaning_info.info);
+                db::merge_index(
+                    &tx,
+                    db::IndexType::KanjiByMeaning,
+                    &prepared_meaning,
+                    vec![character.clone()],
+                )
+                .expect("Failed to merge kanji by meaning index");
             }
-        })
-    }
+        }
 
-    /// Rebuild the indexes for the dictionary
-    ///
-    /// This function normally should not be needed, as the indexes are updated whenever a new
-    /// dictionary is added or removed.
-    pub fn rebuild_index(&mut self) {
-        self.index.kanji_by_reading.clear().unwrap();
-        self.index.kanji_by_meaning.clear().unwrap();
-        self.index.terms_by_reading.clear().unwrap();
-        self.index.terms_by_meaning.clear().unwrap();
+        std::mem::drop(stmt_kanji);
+        tracing::info!("Processed Kanji entries");
 
-        self.update_index();
+        // Process Term entries
+        let mut stmt_terms = tx
+            .prepare("SELECT term, data FROM Terms")
+            .expect("Failed to prepare terms select statement");
+        let term_rows = stmt_terms
+            .query_map([], |row| {
+                let term_str: String = row.get(0)?;
+                let data: Vec<u8> = row.get(1)?;
+                Ok((term_str, TermInfoInner::from_binary(&data)))
+            })
+            .expect("Failed to query terms");
+
+        for result in term_rows {
+            let (term, details) = result.expect("Failed to get term row");
+
+            // Index by reading
+            for reading_str in details.readings {
+                if let Some(reading) = crate::utils::all_to_hiragana(&reading_str) {
+                    db::merge_index(
+                        &tx,
+                        db::IndexType::TermByReading,
+                        &reading,
+                        vec![term.clone()],
+                    )
+                    .expect("Failed to merge term by reading index");
+                }
+            }
+
+            // Index by meaning
+            for definition in details.definitions {
+                if let TermDefinition::Simple(s) = &definition.info {
+                    let prepared_meaning = prepare_for_indexing(s);
+                    db::merge_index(
+                        &tx,
+                        db::IndexType::TermByMeaning,
+                        &prepared_meaning,
+                        vec![term.clone()],
+                    )
+                    .expect("Failed to merge term by meaning index");
+                }
+            }
+        }
+
+        std::mem::drop(stmt_terms);
+
+        tracing::info!("Processed Term entries");
+
+        // Commit the transaction
+        tx.commit().expect("Failed to commit transaction");
+
+        tracing::info!("Index built successfully");
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode)]
 struct TagInfoInner {
     /// The name of the tag
     name: String,
@@ -862,7 +774,7 @@ impl yomitan::DictionaryIndex {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode)]
 struct KanjiInfoInner {
     /// The kanji character
     kanji: String,
@@ -976,13 +888,13 @@ impl KanjiInfoInner {
 }
 
 /// An index of tag information
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode)]
 struct TagInfoIndex {
     tag_name: String,
     source_id: SourceID,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode)]
 struct TermInfoInner {
     term: String,
     definitions: Vec<SourcedInfo<TermDefinition>>,
@@ -1155,17 +1067,7 @@ impl TermInfoInner {
     }
 }
 
-impl TermInfoInner {
-    fn from_sled(value: &[u8]) -> Self {
-        serde_json::from_slice(value).unwrap()
-    }
-
-    fn to_sled(&self) -> Vec<u8> {
-        serde_json::to_vec(self).unwrap()
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash, Encode, Decode)]
 struct PitchInfo {
     /// The position of the downstep. 0 indicates no downstep (and therefore 1 is character 1, etc.)
     downstep_position: u32,
@@ -1173,7 +1075,9 @@ struct PitchInfo {
     nasal_sounds: Vec<u32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Hash)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Hash, Encode, Decode,
+)]
 enum TermDefinition {
     /// A simple string definition
     Simple(String),
@@ -1237,7 +1141,7 @@ impl From<YTTermDefinition> for TermDefinition {
     }
 }
 
-#[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Encode, Decode)]
 struct ComplexContent {
     /// The language of the content
     lang: Option<String>,
@@ -1313,7 +1217,20 @@ impl ComplexContent {
     }
 }
 
-#[derive(Default, Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Default,
+    Debug,
+    Clone,
+    Serialize,
+    Deserialize,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Encode,
+    Decode,
+)]
 enum ComplexContentType {
     String(String),
     /// The href of the link
@@ -1715,7 +1632,9 @@ impl From<StructuredContent> for ComplexContent {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Hash)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Hash, Encode, Decode,
+)]
 struct DictImage {
     path: String,
     width: Option<u32>,
@@ -1741,9 +1660,9 @@ pub struct KanjiInfo {
     /// The kanji character
     character: String,
     /// The onyomi readings of the kanji
-    onyomi: Vec<Reading>,
+    onyomi: Vec<String>,
     /// The kunyomi readings of the kanji
-    kunyomi: Vec<Reading>,
+    kunyomi: Vec<String>,
     /// The meanings of the kanji
     meanings: Vec<Meaning>,
     /// Tags associated with the kanji
@@ -1759,17 +1678,17 @@ impl KanjiInfo {
     }
 
     /// Get all onyomi readings of the kanji
-    pub fn get_onyomi(&self) -> Vec<Reading> {
+    pub fn get_onyomi(&self) -> Vec<String> {
         self.onyomi.clone()
     }
 
     /// Get all kunyomi readings of the kanji
-    pub fn get_kunyomi(&self) -> Vec<Reading> {
+    pub fn get_kunyomi(&self) -> Vec<String> {
         self.kunyomi.clone()
     }
 
     /// Get all readings of the kanji, both onyomi and kunyomi
-    pub fn get_readings(&self) -> Vec<Reading> {
+    pub fn get_readings(&self) -> Vec<String> {
         self.onyomi
             .iter()
             .chain(self.kunyomi.iter())
@@ -1810,24 +1729,9 @@ impl KanjiInfo {
         self.frequencies.dedup();
     }
 
-    /// Create a `KanjiInfo` from the character and a dictionary to look up the info in
-    fn from_dict(dict: &Dictionary, character: char) -> Option<Self> {
-        let kanji_info_inner = dict.lookup_kanji_inner(character)?;
-
-        let onyomi = kanji_info_inner
-            .onyomi
-            .clone()
-            .into_iter()
-            .map(|x| Reading { reading: x })
-            .collect();
-        let kunyomi = kanji_info_inner
-            .kunyomi
-            .clone()
-            .into_iter()
-            .map(|x| Reading { reading: x })
-            .collect();
-
-        let meanings = kanji_info_inner
+    /// Create a `KanjiInfo` from `KanjiInfoInner` and a dictionary to get the source info from
+    fn from_inner(dict: &Dictionary, kanji: KanjiInfoInner) -> Self {
+        let meanings = kanji
             .meanings
             .clone()
             .into_iter()
@@ -1839,7 +1743,7 @@ impl KanjiInfo {
             })
             .collect();
 
-        let tags = kanji_info_inner
+        let tags = kanji
             .tags
             .clone()
             .into_iter()
@@ -1862,7 +1766,7 @@ impl KanjiInfo {
             })
             .collect();
 
-        let frequencies = kanji_info_inner
+        let frequencies = kanji
             .frequencies
             .clone()
             .into_iter()
@@ -1874,18 +1778,14 @@ impl KanjiInfo {
             })
             .collect();
 
-        Some(KanjiInfo {
-            character: character.to_string(),
-            onyomi,
-            kunyomi,
+        KanjiInfo {
+            character: kanji.kanji,
+            onyomi: kanji.onyomi,
+            kunyomi: kanji.kunyomi,
             meanings,
             tags,
             frequencies,
-        })
-        .map(|mut kanji_info| {
-            kanji_info.dedup();
-            kanji_info
-        })
+        }
     }
 }
 
@@ -1895,7 +1795,7 @@ pub struct TermInfo {
     /// The term itself
     term: String,
     /// Possible readings for the term
-    readings: Vec<Reading>,
+    readings: Vec<String>,
     /// Frequencies of the term
     frequencies: Vec<Frequency>,
     /// Definitions of the term
@@ -1917,7 +1817,7 @@ impl TermInfo {
     }
 
     /// Get all readings of the term
-    pub fn get_readings(&self) -> Vec<Reading> {
+    pub fn get_readings(&self) -> Vec<String> {
         self.readings.clone()
     }
 
@@ -1974,17 +1874,8 @@ impl TermInfo {
         self.ipa.dedup();
     }
 
-    fn from_dict(dict: &Dictionary, term: &str) -> Option<Self> {
-        let term_info_inner = dict.lookup_term_inner(term)?;
-
-        let readings = term_info_inner
-            .readings
-            .clone()
-            .into_iter()
-            .map(|x| Reading { reading: x })
-            .collect();
-
-        let frequencies = term_info_inner
+    fn from_inner(dict: &Dictionary, term: TermInfoInner) -> Self {
+        let frequencies = term
             .frequencies
             .clone()
             .into_iter()
@@ -1996,7 +1887,7 @@ impl TermInfo {
             })
             .collect();
 
-        let tags = term_info_inner
+        let tags = term
             .term_tags
             .clone()
             .into_iter()
@@ -2019,7 +1910,7 @@ impl TermInfo {
             })
             .collect();
 
-        let deinflection_rules = term_info_inner
+        let deinflection_rules = term
             .deinflection_rules
             .clone()
             .into_iter()
@@ -2031,7 +1922,7 @@ impl TermInfo {
             })
             .collect();
 
-        let pitch = term_info_inner
+        let pitch = term
             .pitch
             .clone()
             .into_iter()
@@ -2046,7 +1937,7 @@ impl TermInfo {
             })
             .collect();
 
-        let ipa = term_info_inner
+        let ipa = term
             .ipa
             .clone()
             .into_iter()
@@ -2056,7 +1947,7 @@ impl TermInfo {
             })
             .collect();
 
-        let definitions = term_info_inner
+        let definitions = term
             .definitions
             .clone()
             .into_iter()
@@ -2065,7 +1956,7 @@ impl TermInfo {
                 source: dict
                     .lookup_source_info(x.source_id)
                     .expect("source must exist here"),
-                tags: term_info_inner
+                tags: term
                     .definition_tags
                     .iter()
                     .map(|y| {
@@ -2089,20 +1980,16 @@ impl TermInfo {
             })
             .collect();
 
-        Some(Self {
-            term: term.to_string(),
-            readings,
+        Self {
+            term: term.term,
+            readings: term.readings,
             frequencies,
             definitions,
             tags,
             deinflection_rules,
             pitch,
             ipa,
-        })
-        .map(|mut term_info| {
-            term_info.dedup();
-            term_info
-        })
+        }
     }
 }
 
@@ -2196,13 +2083,6 @@ pub struct TagInfo {
     source: SourceInfo,
 }
 
-/// A reading of a kanji character or term
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Hash)]
-pub struct Reading {
-    /// The reading
-    pub reading: String,
-}
-
 /// Frequency information for a kanji character or term
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Frequency {
@@ -2224,42 +2104,6 @@ pub struct Meaning {
     /// The meaning
     pub meaning: String,
     source: SourceInfo,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct VocabStore(Vec<String>);
-
-impl VocabStore {
-    /// Merges two `VocabStore` instances by extending the current store with the other and removing duplicates.
-    pub fn merge(&mut self, other: Self) {
-        self.0.extend(other.0);
-        self.0.sort();
-        self.0.dedup();
-    }
-
-    pub fn single(s: &str) -> Self {
-        VocabStore(vec![s.to_string()])
-    }
-}
-
-impl From<Vec<String>> for VocabStore {
-    fn from(v: Vec<String>) -> Self {
-        VocabStore(v)
-    }
-}
-
-impl Deref for VocabStore {
-    type Target = Vec<String>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl DerefMut for VocabStore {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
 }
 
 /// Information about a kanji or term in the dictionary
