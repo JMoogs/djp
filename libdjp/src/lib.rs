@@ -11,6 +11,24 @@ mod tests {
 
     #[test]
     #[traced_test]
+    fn lookups_test() {
+        let dict = Dictionary::load_or_create("djpdict").unwrap();
+
+        let results = dict.lookup_term("日本語");
+        println!("Results for '日本語': {:?}", results);
+
+        let results = dict.lookup_term("英語");
+        println!("Results for '英語': {:?}", results);
+
+        let results = dict.lookup_kanji('日');
+        println!("Results for '日': {:?}", results);
+
+        let results = dict.lookup_kanji('語');
+        println!("Results for '語': {:?}", results);
+    }
+
+    #[test]
+    #[traced_test]
     fn dicts_test() {
         let mut dict_paths = Vec::new();
         // Try loading the every dictionary in the folder to yomitan

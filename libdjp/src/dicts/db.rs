@@ -11,35 +11,37 @@ pub(crate) fn init_database(conn: &Connection) -> Result<(), DictionaryError> {
         (),
     )?;
 
-    // KanjiMeanings: kanji <-> meaning (one kanji, many meanings)
+    // KanjiMeanings: kanji <-> meaning (one kanji, many meanings, with source_id)
     conn.execute(
         "CREATE TABLE IF NOT EXISTS KanjiMeanings (
             kanji TEXT NOT NULL,
             meaning TEXT NOT NULL,
-            PRIMARY KEY (kanji, meaning),
+            source_id INTEGER NOT NULL,
+            PRIMARY KEY (kanji, meaning, source_id),
             FOREIGN KEY (kanji) REFERENCES Kanji(kanji) ON DELETE CASCADE
         )",
         (),
     )?;
 
-    // KanjiTags: kanji <-> tag (one kanji, many tags)
+    // KanjiTags: kanji <-> tag (one kanji, many tags, with source_id)
     conn.execute(
         "CREATE TABLE IF NOT EXISTS KanjiTags (
             kanji TEXT NOT NULL,
             tag TEXT NOT NULL,
-            PRIMARY KEY (kanji, tag),
+            source_id INTEGER NOT NULL,
+            PRIMARY KEY (kanji, tag, source_id),
             FOREIGN KEY (kanji) REFERENCES Kanji(kanji) ON DELETE CASCADE
         )",
         (),
     )?;
 
-    // KanjiFrequencies: kanji <-> frequency (one kanji, many frequencies)
+    // KanjiFrequencies: kanji <-> frequency (one kanji, many frequencies, with source_id)
     conn.execute(
         "CREATE TABLE IF NOT EXISTS KanjiFrequencies (
             kanji TEXT NOT NULL,
             frequency INTEGER NOT NULL,
-            source TEXT NOT NULL,
-            PRIMARY KEY (kanji, source),
+            source_id INTEGER NOT NULL,
+            PRIMARY KEY (kanji, source_id),
             FOREIGN KEY (kanji) REFERENCES Kanji(kanji) ON DELETE CASCADE
         )",
         (),
@@ -634,6 +636,15 @@ pub(crate) fn merge_kanji(
 
     // Insert tags (ignore if already exists)
     for sourced_tag in &new_data.tags {
+        // Ensure tag exists in Tags table
+        let tag_info_inner = TagInfoInner {
+            name: sourced_tag.info.clone(),
+            category: None,
+            relevance: 0,
+            description: None,
+        };
+        // Ignore error if already exists
+        let _ = add_tag(conn, sourced_tag.source_id, tag_info_inner);
         conn.execute(
             "INSERT OR IGNORE INTO KanjiTags (kanji, tag, source_id) VALUES (?, ?, ?)",
             (kanji.as_str(), &sourced_tag.info, sourced_tag.source_id.0),
@@ -703,6 +714,14 @@ pub(crate) fn merge_term(
 
     // Insert definition tags
     for sourced_tag in &new_data.definition_tags {
+        // Ensure tag exists in Tags table
+        let tag_info_inner = TagInfoInner {
+            name: sourced_tag.info.clone(),
+            category: None,
+            relevance: 0,
+            description: None,
+        };
+        let _ = add_tag(conn, sourced_tag.source_id, tag_info_inner);
         conn.execute(
             "INSERT OR IGNORE INTO DefinitionTags (term, tag, source_id) VALUES (?, ?, ?)",
             (term.as_str(), &sourced_tag.info, sourced_tag.source_id.0),
@@ -711,6 +730,14 @@ pub(crate) fn merge_term(
 
     // Insert term tags
     for sourced_tag in &new_data.term_tags {
+        // Ensure tag exists in Tags table
+        let tag_info_inner = TagInfoInner {
+            name: sourced_tag.info.clone(),
+            category: None,
+            relevance: 0,
+            description: None,
+        };
+        let _ = add_tag(conn, sourced_tag.source_id, tag_info_inner);
         conn.execute(
             "INSERT OR IGNORE INTO TermTags (term, tag, source_id) VALUES (?, ?, ?)",
             (term.as_str(), &sourced_tag.info, sourced_tag.source_id.0),
