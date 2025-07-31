@@ -33,6 +33,8 @@ pub use yomitan::YomitanDict;
 pub enum DictionaryError {
     #[error("Serialization error: {0}")]
     SerializationError(#[from] serde_json::Error),
+    #[error("Bincode error")]
+    BincodeError,
     #[error("IO error: {0}")]
     IoError(#[from] std::io::Error),
     #[error("SQlite error: {0}")]
@@ -119,24 +121,7 @@ pub struct Dictionary {
     metadata: DictionaryMetadata,
     /// The Sqlite database connection
     database: Connection,
-    // The metadata of each source dictionary stored behind the ID of the source dictionary
-    // kanji: HashMap<String, KanjiInfoInner>,
-    // kanji: Tree,
-    // terms: HashMap<String, TermInfoInner>,
-    // terms: Tree,
-    // Indexed by tag name and source ID
-    // tag_info: HashMap<(String, SourceID), TagInfoInner>,
-    // tag_info: Tree,
 }
-
-// /// Key: reading/meaning, Value: Vec<kanji/term>
-// #[derive(Debug)]
-// struct Index {
-//     kanji_by_reading: Tree,
-//     kanji_by_meaning: Tree,
-//     terms_by_reading: Tree,
-//     terms_by_meaning: Tree,
-// }
 
 impl Dictionary {
     /// Get the metadata of the dictionary
@@ -333,52 +318,38 @@ impl Dictionary {
     pub fn lookup_all(&self, term: &str) -> Vec<Info> {
         let mut res = Vec::new();
 
-        // First do kanji lookups
-
-        // If we have a single character, and it's not a kana character, we only need to check by
-        // kanji
-        // NOTE: Use chars().count() since we're dealing with CJK characters
-        if term.chars().count() == 1 && crate::utils::is_cjk_ideograph(term.chars().next().unwrap())
-        {
-            if let Some(c) = self
-                .lookup_kanji(term.chars().next().unwrap())
-                .map(Info::Kanji)
-            {
-                res.push(c);
+        // Kanji lookups
+        let chars: Vec<char> = term.chars().collect();
+        if chars.len() == 1 && crate::utils::is_cjk_ideograph(chars[0]) {
+            if let Some(c) = self.lookup_kanji(chars[0]) {
+                res.push(Info::Kanji(c));
             }
         } else {
             let reading = self.lookup_kanji_by_reading(term);
-            if !reading.is_empty() {
-                res.extend(reading.into_iter().map(Info::Kanji));
-            }
-            // If we had kana then don't bother trying meaning
+            res.extend(reading.into_iter().map(Info::Kanji));
             if !crate::utils::is_kana_str(term) {
                 let meaning = self.lookup_kanji_by_meaning(term);
-                if !meaning.is_empty() {
-                    res.extend(meaning.into_iter().map(Info::Kanji));
-                }
+                res.extend(meaning.into_iter().map(Info::Kanji));
             }
         }
 
-        // If we find an exact match for the search and we didn't just search kana then stop there
-        if self.lookup_term(term).is_some() && !crate::utils::is_kana_str(term) {
-            res.push(Info::Term(self.lookup_term(term).unwrap()));
-        } else {
-            if let Some(c) = self.lookup_term(term) {
-                res.push(Info::Term(c));
+        // Term lookups
+        let term_is_kana = crate::utils::is_kana_str(term);
+        if let Some(c) = self.lookup_term(term) {
+            res.push(Info::Term(c));
+            if !term_is_kana {
+                // If we found an exact match and it's not kana, skip further lookups
+                let mut seen = std::collections::HashSet::new();
+                res.retain(|x| seen.insert(x.clone()));
+                return res;
             }
+        }
 
-            let reading = self.lookup_term_by_reading(term);
-            if !reading.is_empty() {
-                res.extend(reading.into_iter().map(Info::Term));
-            }
-            // If we had kana then don't bother trying meaning again
-            if !crate::utils::is_kana_str(term) {
-                let meaning = self.lookup_term_by_meaning(term);
-                if !meaning.is_empty() {
-                    res.extend(meaning.into_iter().map(Info::Term));
-                }
-            }
+        let reading = self.lookup_term_by_reading(term);
+        res.extend(reading.into_iter().map(Info::Term));
+        if !term_is_kana {
+            let meaning = self.lookup_term_by_meaning(term);
+            res.extend(meaning.into_iter().map(Info::Term));
         }
 
         // Remove duplicates in place
@@ -388,24 +359,24 @@ impl Dictionary {
     }
 
     fn lookup_kanji_inner(&self, character: char) -> Option<KanjiInfoInner> {
-        Some(db::get_kanji(&self.database, &character.to_string()).expect("database error")?)
+        db::get_kanji(&self.database, &character.to_string())
+            .ok()
+            .flatten()
     }
 
     fn lookup_term_inner(&self, term: &str) -> Option<TermInfoInner> {
-        Some(db::get_term(&self.database, term).expect("database error")?)
+        db::get_term(&self.database, term).ok().flatten()
     }
 
     fn lookup_tag_inner(&self, tag_index: TagInfoIndex) -> Option<TagInfoInner> {
-        Some(
-            db::get_tag(&self.database, tag_index.source_id, &tag_index.tag_name)
-                .expect("database error")?,
-        )
+        db::get_tag(&self.database, tag_index.source_id, &tag_index.tag_name)
+            .ok()
+            .flatten()
     }
 
     /// Add a Yomitan dictionary to the collection
     pub fn add_yomitan(&mut self, dict: YomitanDict) -> Result<(), DictionaryError> {
         self.add_yomitan_inner(dict)?;
-        self.update_index();
         Ok(())
     }
 
@@ -416,7 +387,6 @@ impl Dictionary {
         for dict in dicts {
             self.add_yomitan_inner(dict)?;
         }
-        self.update_index();
         Ok(())
     }
 
@@ -432,73 +402,68 @@ impl Dictionary {
         tracing::info!("Adding Yomitan dictionary '{}'...", source_info.title);
 
         // Check if we already have the dictionary, and if so, skip adding it
-        for dict in self.metadata.dictionaries.iter() {
-            // TODO: Check versions and replace older versions with newer ones
-            if dict.title == source_info.title {
-                tracing::info!(
-                    "Dictionary '{}' already exists in the database, skipping...",
-                    source_info.title
-                );
-                return Ok(());
-            }
+        // TODO: Check versions and update older dictionaries with newer ones
+        if self
+            .metadata
+            .dictionaries
+            .iter()
+            .any(|d| d.title == source_info.title)
+        {
+            tracing::info!(
+                "Dictionary '{}' already exists, skipping.",
+                source_info.title
+            );
+            return Ok(());
         }
 
         let source_id = source_info.id;
         self.metadata.dictionaries.push(source_info.clone());
         self.metadata.save()?;
 
-        let tx = self
-            .database
-            .transaction()
-            .expect("Failed to begin transaction");
+        let tx = self.database.transaction()?;
 
         // Add kanji data
         for kanji in dict.kanji_bank.0 {
             let kanji_info = KanjiInfoInner::from_yomitan_kanji(source_id, kanji);
-            db::merge_kanji(&tx, kanji_info).expect("Database error while merging kanji");
+            db::merge_kanji(&tx, kanji_info)?;
         }
 
         // Add kanji meta data
         for kanji in dict.kanji_meta_bank.0 {
             let kanji_info = KanjiInfoInner::from_yomitan_kanji_meta(source_id, kanji);
-            db::merge_kanji(&tx, kanji_info).expect("Database error while merging kanji");
+            db::merge_kanji(&tx, kanji_info)?;
         }
 
         // Add tag data
         for tag in dict.tag_bank.0 {
             let yomitan::Tag(name, category, relevance, description, _) = tag;
             let category = if category == "" { None } else { Some(category) };
-            let description = if description.is_empty() {
-                None
-            } else {
-                Some(description)
-            };
-            db::add_tag(
-                &tx,
-                source_id,
-                TagInfoInner {
-                    name,
-                    category,
-                    relevance,
-                    description,
+            let tag_info = TagInfoInner {
+                name,
+                category,
+                relevance,
+                description: if description.is_empty() {
+                    None
+                } else {
+                    Some(description)
                 },
-            )?;
+            };
+            db::add_tag(&tx, source_id, tag_info)?;
         }
 
         // Add term data
         for term in dict.term_bank.0 {
             let term_info = TermInfoInner::from_yomitan_term(source_id, term);
-            db::merge_term(&tx, term_info).expect("Database error while merging term");
+            db::merge_term(&tx, term_info)?;
         }
 
         // Add term meta data
         for term in dict.term_meta_bank.0 {
             let term_info = TermInfoInner::from_yomitan_term_meta(source_id, term);
-            db::merge_term(&tx, term_info).expect("Database error while merging term");
+            db::merge_term(&tx, term_info)?;
         }
 
-        tx.commit()
-            .expect("Failed to commit transaction while adding Yomitan dictionary");
+        tx.commit()?;
 
         tracing::info!("Added Yomitan dictionary '{}'", source_info.title,);
         Ok(())
@@ -603,8 +568,6 @@ impl Dictionary {
         tx.commit()?;
         tracing::info!("Removed dictionary with ID {}", source_id.0);
 
-        self.update_index();
-
         Ok(())
     }
 
@@ -614,120 +577,6 @@ impl Dictionary {
             .iter()
             .find(|x| x.id == id)
             .cloned()
-    }
-
-    /// Update the indexes for the dictionary
-    ///
-    /// This function will clear all existing indexes and rebuild them from the current dictionary data.
-    /// This function is typically called automatically and should generally not be required
-    pub fn update_index(&mut self) {
-        tracing::info!("Building Index");
-        // Begin a new transaction for efficiency
-        let tx = self
-            .database
-            .transaction()
-            .expect("Failed to begin transaction");
-
-        // Clear existing indexes within the transaction
-        db::clear_all_indexes(&tx).expect("Failed to clear indexes");
-
-        tracing::info!("Cleared existing indexes");
-
-        // Process Kanji entries
-        let mut stmt_kanji = tx
-            .prepare("SELECT kanji, data FROM Kanji")
-            .expect("Failed to prepare kanji select statement");
-        let kanji_rows = stmt_kanji
-            .query_map([], |row| {
-                let kanji_char: String = row.get(0)?;
-                let data: Vec<u8> = row.get(1)?;
-                Ok((kanji_char, KanjiInfoInner::from_binary(&data)))
-            })
-            .expect("Failed to query kanji");
-
-        for result in kanji_rows {
-            let (character, details) = result.expect("Failed to get kanji row");
-
-            // Index by reading
-            for reading_str in details.get_readings() {
-                if let Some(reading) = crate::utils::all_to_hiragana(reading_str) {
-                    db::merge_index(
-                        &tx,
-                        db::IndexType::KanjiByReading,
-                        &reading,
-                        vec![character.clone()],
-                    )
-                    .expect("Failed to merge kanji by reading index");
-                }
-            }
-
-            // Index by meaning
-            for meaning_info in details.meanings {
-                let prepared_meaning = prepare_for_indexing(&meaning_info.info);
-                db::merge_index(
-                    &tx,
-                    db::IndexType::KanjiByMeaning,
-                    &prepared_meaning,
-                    vec![character.clone()],
-                )
-                .expect("Failed to merge kanji by meaning index");
-            }
-        }
-
-        std::mem::drop(stmt_kanji);
-        tracing::info!("Processed Kanji entries");
-
-        // Process Term entries
-        let mut stmt_terms = tx
-            .prepare("SELECT term, data FROM Terms")
-            .expect("Failed to prepare terms select statement");
-        let term_rows = stmt_terms
-            .query_map([], |row| {
-                let term_str: String = row.get(0)?;
-                let data: Vec<u8> = row.get(1)?;
-                Ok((term_str, TermInfoInner::from_binary(&data)))
-            })
-            .expect("Failed to query terms");
-
-        for result in term_rows {
-            let (term, details) = result.expect("Failed to get term row");
-
-            // Index by reading
-            for reading_str in details.readings {
-                if let Some(reading) = crate::utils::all_to_hiragana(&reading_str) {
-                    db::merge_index(
-                        &tx,
-                        db::IndexType::TermByReading,
-                        &reading,
-                        vec![term.clone()],
-                    )
-                    .expect("Failed to merge term by reading index");
-                }
-            }
-
-            // Index by meaning
-            for definition in details.definitions {
-                if let TermDefinition::Simple(s) = &definition.info {
-                    let prepared_meaning = prepare_for_indexing(s);
-                    db::merge_index(
-                        &tx,
-                        db::IndexType::TermByMeaning,
-                        &prepared_meaning,
-                        vec![term.clone()],
-                    )
-                    .expect("Failed to merge term by meaning index");
-                }
-            }
-        }
-
-        std::mem::drop(stmt_terms);
-
-        tracing::info!("Processed Term entries");
-
-        // Commit the transaction
-        tx.commit().expect("Failed to commit transaction");
-
-        tracing::info!("Index built successfully");
     }
 }
 

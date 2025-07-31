@@ -22,7 +22,7 @@ mod tests {
         }
 
         // Shorter test
-        let dict_paths = dict_paths.into_iter().take(10).collect::<Vec<_>>();
+        // let dict_paths = dict_paths.into_iter().take(10).collect::<Vec<_>>();
 
         let mut dict = Dictionary::load_or_create("djpdict").unwrap();
 
