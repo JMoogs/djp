@@ -4,21 +4,16 @@ interface Config {
 }
 
 // A source for a definition
+// Rust: `SourceInfo`
 interface Source {
   title: string;
   description: string | null;
   source_id: number;
 }
 
-// The reading of a term
-interface Reading {
-  reading: string;
-  source: Source;
-}
-
 interface DictionaryMetadata {
-  created: string,
-  path: string,
+  created: string;
+  path: string;
   dictionaries: DictionaryInfo[];
   last_source_id: number;
 }
@@ -39,6 +34,7 @@ interface Meaning {
 }
 
 // Tags associated with a term
+// Rust: `TagInfo`
 interface Tag {
   name: string;
   category: string;
@@ -55,58 +51,55 @@ interface Frequency {
 // Kanji Data
 interface KanjiInfo {
   character: string;
-  onyomi: Reading[];
-  kunyomi: Reading[];
+  onyomi: string[];
+  kunyomi: string[];
   meanings: Meaning[];
   tags: Tag[];
   frequencies: Frequency[];
 }
 
-// Interface for formatted display data
-interface FormattedKanjiSource {
-  character: string,
-  source: Source;
-  onyomi: string[];
-  kunyomi: string[];
-  meanings: string[];
-  tags: Tag[]
-}
-
 // Term Data
+// Rust: `TermInfo`
 interface TermInfo {
   term: string;
-  readings: Reading[];
+  readings: string[];
   frequencies: Frequency[];
-  definitions: any[]
+  definitions: TermMeaning[];
   tags: Tag[];
   deinflection_rules: any[];
   pitch: any[];
   ipa: any[];
 }
 
-interface FormattedTermSource {
-  term: string;
+// Rust: `TermMeaning`
+interface TermMeaning {
+  definition: any;
   source: Source;
-  readings: string[];
-  frequencies: Frequency[];
-  html_definitions: string[];
   tags: Tag[];
-  deinflection_rules: any[];
-  pitch: any[];
-  ipa: any[];
 }
+
+// Rust: `TermDefinition`
+type TermDefinition =
+  | { Simple: string }
+  | { Image: any }
+  | { Deinflection: any }
+  | { Complex: any };
 
 type TermOrKanji = { Term: TermInfo } | { Kanji: KanjiInfo };
 
 interface KanjiCardProps {
-  kanji: FormattedKanjiSource;
+  kanji: KanjiInfo;
 }
 
 interface TermCardProps {
-  term: FormattedTermSource;
+  term: TermInfo;
 }
 
 interface TermFrequenciesProps {
   frequencies: Frequency[];
 }
 
+interface PreFetchedDefinition {
+  source: Source;
+  html: string;
+}

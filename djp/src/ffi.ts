@@ -36,12 +36,8 @@ export const lookupAll = (term: string): Promise<TermOrKanji[]> => {
   return invoke("lookup_all", { term: term });
 };
 
-export const getTermHtml = (term: TermInfo): Promise<[Source, string][]> => {
+export const getTermHtml = (term: TermMeaning): Promise<string> => {
   return invoke("get_term_html", { term: term });
-};
-
-export const rebuildDictionaryIndex = () => {
-  return invoke("rebuild_dictionary_index");
 };
 
 export const loadConfig = (): Promise<Config> => {
