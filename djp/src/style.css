@@ -161,6 +161,7 @@
             margin-right: 0.125em;
         }
 
+        [data-name="丁寧形G"] > span,
         [data-name="可能形G"] > span,
         [data-name="名詞形G"] > span,
         [data-name="謙譲形G"] > span,
@@ -170,6 +171,7 @@
             margin-right: 0.25em;
         }
 
+        [data-name="丁寧形G"] > span img,
         [data-name="可能形G"] > span img,
         [data-name="名詞形G"] > span img,
         [data-name="謙譲形G"] > span img,
@@ -179,17 +181,19 @@
             width: auto;
         }
 
+        [data-name="百科"] > span,
         [data-name="品詞"] > span {
             display: inline-block;
             vertical-align: middle;
             margin-right: 0.25em;
             line-height: 0;
         }
+
+        [data-name="百科"] > span img,
         [data-name="品詞"] > span img {
             display: block;
             height: 1em;
             width: auto;
-            filter: invert(var(--dark-mode-svg-invert, 0));
         }
 
         [data-name="共通ロゴ"] {
