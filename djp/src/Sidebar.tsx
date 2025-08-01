@@ -52,7 +52,7 @@ export default function Sidebar({ setCurrentScreen }: any) {
   }, []);
 
   const handleThemeChange = async (
-    event: React.ChangeEvent<HTMLSelectElement>
+    event: React.ChangeEvent<HTMLSelectElement>,
   ) => {
     const newTheme = event.target.value;
     document.documentElement.setAttribute("data-theme", newTheme);
@@ -66,8 +66,12 @@ export default function Sidebar({ setCurrentScreen }: any) {
       <div>
         <SidebarButton
           text="Dictionary Setup"
-          onClick={() => setCurrentScreen("dictionarySetup")} />
-        <SidebarButton text="Lookup" onClick={() => setCurrentScreen("lookup")} />
+          onClick={() => setCurrentScreen("dictionarySetup")}
+        />
+        <SidebarButton
+          text="Lookup"
+          onClick={() => setCurrentScreen("lookup")}
+        />
         <SidebarButton text="Debug" onClick={() => setCurrentScreen("debug")} />
       </div>
 

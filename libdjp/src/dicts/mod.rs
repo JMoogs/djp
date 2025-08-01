@@ -43,6 +43,8 @@ pub enum DictionaryError {
     InvalidPath,
     #[error("Yomitan dictionary error: {0}")]
     YomitanError(#[from] yomitan::DictError),
+    #[error("Error: {0}")]
+    Other(String),
 }
 
 /// The type of frequency mode used in the dictionary
@@ -90,6 +92,8 @@ pub struct DictionaryMetadata {
     pub path: PathBuf,
     /// The dictionaries that make up this dictionary
     pub dictionaries: Vec<DictionarySourceInfo>,
+    /// The order sources should display in
+    pub source_order: Vec<SourceID>,
     last_source_id: u16,
 }
 
@@ -104,13 +108,77 @@ impl DictionaryMetadata {
             path: path.as_ref().to_path_buf(),
             dictionaries: Vec::new(),
             last_source_id: 0,
+            source_order: Vec::new(),
         }
     }
 
+    /// Save the metadata to the dictionary directory as `metadata.json`
     pub fn save(&self) -> Result<(), DictionaryError> {
         let metadata_path = self.path.join("metadata.json");
         std::fs::write(metadata_path, serde_json::to_string_pretty(self)?)?;
         Ok(())
+    }
+
+    /// Set the source order of the dictionaries
+    fn set_source_order(&mut self, order: Vec<SourceID>) -> Result<(), DictionaryError> {
+        // Ensure the order is valid
+        if order
+            .iter()
+            .any(|id| !self.dictionaries.iter().any(|d| d.id == *id))
+        {
+            return Err(DictionaryError::Other(String::from(
+                "Invalid source order: some IDs do not exist in the dictionary",
+            )));
+        }
+        if order.len() != self.dictionaries.len() {
+            return Err(DictionaryError::Other(String::from(
+                "Invalid source order: the order length does not match the number of dictionaries",
+            )));
+        }
+        self.source_order = order;
+        self.save()?;
+        Ok(())
+    }
+
+    /// Add an asset to the dictionary
+    fn add_asset<P: AsRef<std::path::Path>>(
+        &mut self,
+        source: SourceID,
+        file_path: P,
+        data: &[u8],
+    ) -> Result<(), DictionaryError> {
+        let assets_path = self.path.join("assets");
+
+        let source_path = assets_path.join(source.0.to_string());
+        if !source_path.exists() {
+            std::fs::create_dir_all(&source_path)?;
+        }
+
+        let file_path = source_path.join(file_path);
+        // Create the file tree up to the file path
+        if let Some(parent) = file_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+
+        // Write the asset to the assets directory
+        std::fs::write(&file_path, data)?;
+        Ok(())
+    }
+
+    /// Get the full path to an asset in the dictionary. Returns none if no asset exists at the path
+    fn get_asset_path<P: AsRef<std::path::Path>>(
+        &self,
+        source: SourceID,
+        file_path: P,
+    ) -> Option<PathBuf> {
+        let assets_path = self.path.join("assets");
+        let source_path = assets_path.join(source.0.to_string());
+        let file_path = source_path.join(file_path);
+        if file_path.exists() {
+            Some(file_path)
+        } else {
+            None
+        }
     }
 }
 
@@ -127,6 +195,11 @@ impl Dictionary {
     /// Get the metadata of the dictionary
     pub fn get_metadata(&self) -> &DictionaryMetadata {
         &self.metadata
+    }
+
+    /// Set the source order of the dictionaries
+    pub fn set_source_order(&mut self, order: Vec<SourceID>) -> Result<(), DictionaryError> {
+        self.metadata.set_source_order(order)
     }
 
     /// Get the names of the dictionaries in the collection
@@ -223,6 +296,10 @@ impl Dictionary {
         let database_path = path.as_ref().join("dictionary.sqlite");
         let database = Connection::open(&database_path)?;
         db::init_database(&database)?;
+
+        // Create an assets directory
+        let assets_path = path.as_ref().join("assets");
+        std::fs::create_dir_all(&assets_path)?;
 
         tracing::info!("Created new dictionary at {}", path.as_ref().display());
 
@@ -418,7 +495,16 @@ impl Dictionary {
 
         let source_id = source_info.id;
         self.metadata.dictionaries.push(source_info.clone());
+        self.metadata.source_order.push(source_id);
         self.metadata.save()?;
+
+        // Add assets
+        tracing::info!("Adding assets");
+        for (asset_path, asset_data) in dict.assets {
+            self.metadata
+                .add_asset(source_id, asset_path, &asset_data)?;
+        }
+        tracing::info!("Finished adding assets");
 
         let tx = self.database.transaction()?;
 
@@ -453,7 +539,10 @@ impl Dictionary {
 
         // Add term data
         for term in dict.term_bank.0 {
-            let term_info = TermInfoInner::from_yomitan_term(source_id, term);
+            let mut term_info = TermInfoInner::from_yomitan_term(source_id, term);
+            for d in term_info.definitions.iter_mut() {
+                d.info.convert_asset_paths(&self.metadata, source_id);
+            }
             db::merge_term(&tx, term_info)?;
         }
 
@@ -990,6 +1079,25 @@ impl From<YTTermDefinition> for TermDefinition {
     }
 }
 
+impl TermDefinition {
+    /// Convert asset paths into the format required for a DJP `Dictionary`
+    fn convert_asset_paths(&mut self, dict: &DictionaryMetadata, source: SourceID) {
+        match self {
+            TermDefinition::Image(i) => {
+                // If we have an asset in the dictionary with the same path, then we can use that.
+                // No need to check for http or other paths as in those cases the get_asset_path function will return None
+                if let Some(p) = dict.get_asset_path(source, &i.path) {
+                    i.path = p.to_string_lossy().to_string();
+                }
+            }
+            TermDefinition::Complex(c) => {
+                c.convert_asset_paths(dict, source);
+            }
+            _ => (),
+        }
+    }
+}
+
 #[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Encode, Decode)]
 struct ComplexContent {
     /// The language of the content
@@ -1063,6 +1171,26 @@ impl ComplexContent {
         let mut a = Self::default();
         a.type_data = ComplexContentType::String(s.to_string());
         a
+    }
+
+    fn convert_asset_paths(&mut self, dict: &DictionaryMetadata, source: SourceID) {
+        if let ComplexContentType::Image { ref mut image } = self.type_data {
+            // If we have an asset in the dictionary with the same path, then we can use that.
+            // No need to check for http or other paths as in those cases the get_asset_path function will return None
+            if let Some(p) = dict.get_asset_path(source, &image.path) {
+                image.path = p.to_string_lossy().to_string();
+            }
+        }
+
+        if let Some(content) = &mut self.content {
+            content.convert_asset_paths(dict, source);
+        }
+
+        if let Some(children) = &mut self.children {
+            for child in children.iter_mut() {
+                child.convert_asset_paths(dict, source);
+            }
+        }
     }
 }
 

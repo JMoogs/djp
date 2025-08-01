@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { getTermHtml, lookupAll } from "./ffi";
+import { getDictionaryMetadata, getTermHtml, lookupAll } from "./ffi";
 import React from "react";
+import { convertFileSrc } from "@tauri-apps/api/core";
 
 export default function Lookup() {
   const [searchTerm, setSearchTerm] = useState<string>("");
@@ -175,6 +176,17 @@ const KanjiCard: React.FC<KanjiCardProps> = ({ kanji }) => {
 };
 
 const KanjiMeanings: React.FC<{ meanings: Meaning[] }> = ({ meanings }) => {
+  const [sourceOrder, setSourceOrder] = React.useState<number[]>([]);
+
+  // Fetch the source order when the component mounts.
+  React.useEffect(() => {
+    getDictionaryMetadata()
+      .then((meta) => {
+        setSourceOrder(meta.source_order);
+      })
+      .catch((err) => console.error("Failed to get source order:", err));
+  }, []);
+
   // Group meanings by source
   const groupedMeanings = meanings.reduce(
     (acc, meaning) => {
@@ -188,10 +200,21 @@ const KanjiMeanings: React.FC<{ meanings: Meaning[] }> = ({ meanings }) => {
     {} as Record<string, { source: Source; meanings: string[] }>,
   );
 
+  const sortedGroups = Object.values(groupedMeanings).sort((a, b) => {
+    if (sourceOrder.length === 0) return 0; // Don't sort if order hasn't loaded yet.
+    const indexA = sourceOrder.indexOf(a.source.source_id);
+    const indexB = sourceOrder.indexOf(b.source.source_id);
+    if (indexA === -1) return 1; // Put items not in the order list at the end.
+    if (indexB === -1) return -1;
+    return indexA - indexB;
+  });
+
   return (
     <div className="mt-1">
-      <strong className="text-primary">Meaning(s):</strong>{" "}
-      {Object.values(groupedMeanings).map((group, groupIndex) => (
+      <strong className="text-primary">
+        {Object.keys(groupedMeanings).length > 1 ? "Meanings:" : "Meaning:"}
+      </strong>{" "}
+      {sortedGroups.map((group, groupIndex) => (
         <div
           key={group.source.source_id}
           className="mt-2 p-3 bg-base-200 rounded-md border border-base-300"
@@ -200,7 +223,7 @@ const KanjiMeanings: React.FC<{ meanings: Meaning[] }> = ({ meanings }) => {
           <p className="text-base text-base-content whitespace-pre-line">
             {group.meanings.join("\n")}
           </p>
-          {groupIndex < Object.values(groupedMeanings).length - 1 && (
+          {groupIndex < sortedGroups.length - 1 && (
             <hr className="border-base-300 my-3" />
           )}
         </div>
@@ -242,13 +265,28 @@ const TermCard: React.FC<TermCardProps> = ({ term }) => {
     }
   }, [term]); // Re-run effect if the term object changes
 
+  // Replace readings with pitch where we have pitch data
+  const readingsWithPitch: string[] = [];
+  term.readings.forEach((reading) => {
+    const pitchData = term.pitch.filter((p) => p.reading === reading);
+    if (pitchData.length === 0) {
+      readingsWithPitch.push(reading);
+    } else {
+      for (const p of pitchData) {
+        readingsWithPitch.push(`${reading} (${p.downstep_position})`);
+      }
+    }
+  });
+
   return (
     <div className="bg-base-100 p-4 rounded-md border border-base-300">
       <h2 className="text-2xl font-bold text-secondary mb-2">{term.term}</h2>
-      {term.readings.length > 0 && (
+      {readingsWithPitch.length > 0 && (
         <p className="text-base text-base-content">
-          <strong className="text-primary">Readings:</strong>{" "}
-          {term.readings.join(", ")}
+          <strong className="text-primary">
+            {readingsWithPitch.length > 1 ? "Readings:" : "Reading:"}
+          </strong>{" "}
+          {readingsWithPitch.join(", ")}
         </p>
       )}
       {/* Pass the pre-fetched HTML definitions to TermDefinitions */}
@@ -263,9 +301,37 @@ const TermCard: React.FC<TermCardProps> = ({ term }) => {
   );
 };
 
+/**
+ * Converts all <img src="ABSOLUTE PATH"> in the HTML string to use Tauri's asset protocol.
+ * @param {string} html - The raw HTML string.
+ * @returns {string} - The processed HTML string with converted image sources.
+ */
+function convertImgSrcsForTauri(html: string): string {
+  // Regex to match <img ... src="..." ...>
+  return html.replace(
+    /<img([^>]+)src=["']([^"']+)["']([^>]*)>/gi,
+    (match, beforeSrc, src, afterSrc) => {
+      // Only convert if src is an absolute path (starts with / or a drive letter)
+      if (/^(\/|[a-zA-Z]:[\\/])/.test(src)) {
+        const tauriSrc = convertFileSrc(src);
+        return `<img${beforeSrc}src="${tauriSrc}"${afterSrc}>`;
+      }
+      return match;
+    },
+  );
+}
+
 const TermDefinitions: React.FC<{
   preFetchedDefinitions: PreFetchedDefinition[];
 }> = ({ preFetchedDefinitions }) => {
+  const [sourceOrder, setSourceOrder] = React.useState<number[]>([]);
+
+  React.useEffect(() => {
+    getDictionaryMetadata()
+      .then((meta) => setSourceOrder(meta.source_order))
+      .catch((err) => console.error("Failed to get source order:", err));
+  }, []);
+
   // Group definitions by their source
   const groupedDefinitions = preFetchedDefinitions.reduce(
     (acc, def) => {
@@ -279,15 +345,23 @@ const TermDefinitions: React.FC<{
     {} as Record<string, { source: Source; htmls: string[] }>,
   );
 
+  const sortedGroups = Object.values(groupedDefinitions).sort((a, b) => {
+    if (sourceOrder.length === 0) return 0; // Don't sort if order hasn't loaded yet.
+    const indexA = sourceOrder.indexOf(a.source.source_id);
+    const indexB = sourceOrder.indexOf(b.source.source_id);
+    if (indexA === -1) return 1; // Put items not in the order list at the end.
+    if (indexB === -1) return -1;
+    return indexA - indexB;
+  });
+
   return (
     <div className="mt-1">
-      <strong className="text-primary">Definition(s):</strong>
-      {(
-        Object.values(groupedDefinitions) as Array<{
-          source: Source;
-          htmls: string[];
-        }>
-      ).map((group, groupIndex) => (
+      <strong className="text-primary">
+        {Object.keys(groupedDefinitions).length > 1
+          ? "Definitions:"
+          : "Definition:"}
+      </strong>
+      {sortedGroups.map((group, groupIndex) => (
         <div
           key={group.source.source_id}
           className="mt-2 p-3 bg-base-200 rounded-md border border-base-300"
@@ -296,13 +370,13 @@ const TermDefinitions: React.FC<{
           {group.htmls.map((htmlString, defIndex) => (
             <div
               key={defIndex}
-              dangerouslySetInnerHTML={{ __html: htmlString }}
-              className={
-                defIndex > 0 ? "mt-2 pt-2 border-t border-base-300" : ""
-              }
+              dangerouslySetInnerHTML={{
+                __html: convertImgSrcsForTauri(htmlString),
+              }}
+              className={`definition-card ${defIndex > 0 ? "mt-2 pt-2 border-t border-base-300" : ""}`}
             />
           ))}
-          {groupIndex < Object.values(groupedDefinitions).length - 1 && (
+          {groupIndex < sortedGroups.length - 1 && (
             <hr className="border-base-300 my-3" />
           )}
         </div>

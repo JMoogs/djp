@@ -676,6 +676,12 @@ pub(crate) fn merge_term(
 
     // Insert readings
     for reading in &new_data.readings {
+        // Certain dictionaries just add "freq" or "pitch" as readings, filter those out
+        // Maybe this is a bug in DJP with incorrect serialization?
+        // Also filter out empty readings, or readings that are the same as the term
+        if reading.is_empty() || reading == "freq" || reading == "pitch" || reading == &term {
+            continue;
+        }
         conn.execute(
             "INSERT OR IGNORE INTO TermReadings (term, reading) VALUES (?, ?)",
             (term.as_str(), reading),

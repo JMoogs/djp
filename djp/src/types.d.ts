@@ -11,10 +11,13 @@ interface Source {
   source_id: number;
 }
 
+// Rust: `DictionaryMetadata`
 interface DictionaryMetadata {
   created: string;
   path: string;
   dictionaries: DictionaryInfo[];
+  // The order sources should display, a list of source IDs
+  source_order: number[];
   last_source_id: number;
 }
 
@@ -67,8 +70,16 @@ interface TermInfo {
   definitions: TermMeaning[];
   tags: Tag[];
   deinflection_rules: any[];
-  pitch: any[];
+  pitch: Pitch[];
   ipa: any[];
+}
+
+// Rust: `Pitch`
+interface Pitch {
+  reading: string;
+  downstep_position: number;
+  devoiced_sounds: number[];
+  nasal_sounds: number[];
 }
 
 // Rust: `TermMeaning`

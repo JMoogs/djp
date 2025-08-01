@@ -3,9 +3,7 @@ mod dirs;
 
 use std::sync::Mutex;
 
-use libdjp::dicts::{
-    DictionaryMetadata, Info, KanjiInfo, SourceID, SourceInfo, Sourced, TermInfo, ToHtml,
-};
+use libdjp::dicts::{DictionaryMetadata, Info, KanjiInfo, SourceID, TermInfo};
 use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -21,6 +19,7 @@ pub fn run() {
     };
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             app.manage(AppState {
@@ -41,7 +40,8 @@ pub fn run() {
             get_term_html,
             save_config,
             load_config,
-            remove_dictionary
+            remove_dictionary,
+            set_source_order,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -177,5 +177,13 @@ fn load_config() -> Result<Config, String> {
 fn remove_dictionary(state: tauri::State<'_, AppState>, source_id: SourceID) -> Result<(), String> {
     let mut dict = state.dictionary.lock().unwrap();
     dict.remove_dict(source_id).map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn set_source_order(state: tauri::State<'_, AppState>, order: Vec<SourceID>) -> Result<(), String> {
+    let mut dict = state.dictionary.lock().unwrap();
+    dict.set_source_order(order.clone())
+        .map_err(|err| err.to_string())?;
     Ok(())
 }

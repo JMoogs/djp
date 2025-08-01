@@ -1,64 +1,220 @@
 @import "tailwindcss";
 @plugin "daisyui" {
-  themes: all
+    themes: all;
 }
 
 @layer components {
-  /* Styling for content within the definition card */
-  .definition-card {
-    /* Base styles for all text within the card */
-    color: hsl(var(--bc)); /* Uses base-content color from DaisyUI */
+    /* Styling for content within the definition card */
+    .definition-card {
+        /* Base styles for all text within the card */
+        color: hsl(var(--bc)); /* Uses base-content color from DaisyUI */
 
-    /* Headings */
-    h3 {
-      @apply text-xl font-semibold text-secondary mb-1;
+        /* Headings */
+        h3 {
+            @apply text-xl font-semibold text-secondary mb-1;
+        }
+
+        /* Paragraphs */
+        p {
+            @apply text-base mb-1;
+        }
+
+        /* Lists */
+        ul {
+            @apply list-disc list-inside ml-4;
+        }
+
+        ol {
+            @apply list-decimal list-inside ml-4;
+        }
+
+        li {
+            @apply mb-0.5;
+        }
+
+        /* Strong/Bold text */
+        strong {
+            @apply font-bold text-primary;
+        }
+
+        /* Emphasized/Italic text */
+        em {
+            @apply italic;
+        }
+
+        /* Links */
+        a {
+            @apply text-accent hover:underline;
+        }
+
+        table {
+            @apply border-collapse mt-2 mx-auto;
+            display: inline-table;
+        }
+
+        th,
+        td {
+            @apply p-2 border border-base-content/20;
+        }
+
+        th {
+            @apply bg-base-300 text-base-content font-semibold text-left;
+        }
+
+        /* Dictionary Specific Tweaks */
+
+        /* 三省堂国語辞典 */
+
+        /* Heiban pitch */
+        [data-name="平板"] {
+            display: inline-block;
+            vertical-align: middle;
+        }
+        [data-name="平板"] img {
+            display: block;
+            height: 1em;
+            width: auto;
+        }
+
+        /* 表記情報 label */
+        [data-name="表記情報"] > span {
+            display: inline-block;
+            vertical-align: middle;
+            margin-right: 0.25em;
+        }
+        [data-name="表記情報"] > span img {
+            display: block;
+            height: 1em;
+            width: auto;
+            fill: currentColor;
+        }
+
+        /* General accent rules */
+        [data-name="アクセント"] {
+            display: inline-block;
+            vertical-align: middle;
+        }
+        [data-name="アクセント"] img {
+            display: block;
+            height: 1em;
+            width: auto;
+        }
+
+        /* Rules for the red parenthesis-like images */
+        [data-name="red"] {
+            display: inline-block;
+            vertical-align: middle;
+        }
+        [data-name="red"] img {
+            display: block;
+            height: 1em;
+            width: auto;
+            filter: invert(var(--dark-mode-svg-invert, 0));
+        }
+
+        [data-name="分書"] {
+            display: inline-block;
+            vertical-align: middle;
+            margin-right: 0.5em;
+        }
+        [data-name="分書"] img {
+            display: block;
+            height: 1em;
+            width: auto;
+            filter: invert(var(--dark-mode-svg-invert, 0));
+        }
+
+        [data-name="由来"] > span,
+        [data-name="区別"] > span {
+            display: inline-block;
+            vertical-align: middle;
+            margin-right: 0.25em;
+        }
+
+        [data-name="由来"] > span img,
+        [data-name="区別"] > span img {
+            display: block;
+            height: 1em;
+            width: auto;
+        }
+
+        [data-name="大語義"] > span:first-child, /* Targets the first span in 大語義 which holds the icon */
+        [data-name="参照語義番号"] > span {
+            /* Targets the span directly inside 参照語義番号 */
+            display: inline-block;
+            vertical-align: middle;
+            margin-right: 0.25em;
+        }
+        [data-name="大語義"] > span:first-child img,
+        [data-name="参照語義番号"] > span img {
+            display: block;
+            height: 1em;
+            width: auto;
+            filter: invert(var(--dark-mode-svg-invert, 0));
+        }
+
+        /* Specific rule for the '━' (見出相当部) symbol */
+        [data-name="見出相当部"] {
+            display: inline-block;
+            vertical-align: middle;
+            margin-left: 0.125em;
+            margin-right: 0.125em;
+        }
+
+        [data-name="可能形G"] > span,
+        [data-name="名詞形G"] > span,
+        [data-name="謙譲形G"] > span,
+        [data-name="尊敬形G"] > span {
+            display: inline-block;
+            vertical-align: middle;
+            margin-right: 0.25em;
+        }
+
+        [data-name="可能形G"] > span img,
+        [data-name="名詞形G"] > span img,
+        [data-name="謙譲形G"] > span img,
+        [data-name="尊敬形G"] > span img {
+            display: block;
+            height: 1em;
+            width: auto;
+        }
+
+        [data-name="品詞"] > span {
+            display: inline-block;
+            vertical-align: middle;
+            margin-right: 0.25em;
+            line-height: 0;
+        }
+        [data-name="品詞"] > span img {
+            display: block;
+            height: 1em;
+            width: auto;
+            filter: invert(var(--dark-mode-svg-invert, 0));
+        }
+
+        [data-name="共通ロゴ"] {
+            display: inline-block;
+            vertical-align: middle;
+            line-height: 0;
+        }
+
+        [data-name="共通ロゴ"] img {
+            display: block;
+            height: 1em;
+            width: auto;
+        }
+
+        /* 明鏡国語辞典 */
+
+        /* Universal rule for any span containing an image from the "meikyo" asset folder */
+        span:has(img[src*="meikyo"]) {
+            display: inline-block;
+            vertical-align: middle;
+        }
+        img[src*="meikyo"] {
+            display: block;
+            height: 1em;
+            width: auto;
+        }
     }
-
-    /* Paragraphs */
-    p {
-      @apply text-base mb-1;
-    }
-
-    /* Lists */
-    ul {
-      @apply list-disc list-inside ml-4;
-    }
-
-    ol {
-      @apply list-decimal list-inside ml-4;
-    }
-
-    li {
-      @apply mb-0.5;
-    }
-
-    /* Strong/Bold text */
-    strong {
-      @apply font-bold text-primary;
-    }
-
-    /* Emphasized/Italic text */
-    em {
-      @apply italic;
-    }
-
-    /* Links */
-    a {
-      @apply text-accent hover:underline;
-    }
-
-    table {
-      @apply border-collapse mt-2 mx-auto;
-      display: inline-table;
-    }
-
-    th, td {
-      @apply p-2 border border-base-content/20
-    }
-
-    th {
-      @apply bg-base-300 text-base-content font-semibold text-left;
-    }
-
-  }
 }

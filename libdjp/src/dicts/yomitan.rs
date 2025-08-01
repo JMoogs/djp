@@ -16,6 +16,8 @@ pub struct YomitanDict {
     pub(crate) tag_bank: TagBank,
     pub(crate) term_bank: TermBank,
     pub(crate) term_meta_bank: TermMetaBank,
+    // For now try with assets being stored in memory. If this becomes a problem store them on disk instead. Problem: Where to store them? They shouldn't be long lived and should be deleted after being imported into a `Dictionary` structure.
+    pub(crate) assets: HashMap<String, Vec<u8>>,
 }
 
 #[derive(Debug, Error)]
@@ -48,6 +50,8 @@ impl YomitanDict {
 
         // Name, Contents
         let mut json_files_data: Vec<(String, Vec<u8>)> = Vec::new();
+        // Non-JSON files, such as images
+        let mut non_json_files_data: HashMap<String, Vec<u8>> = HashMap::new();
 
         for i in 0..archive.len() {
             let mut file = archive.by_index(i)?;
@@ -56,8 +60,11 @@ impl YomitanDict {
                 file.read_to_end(&mut contents)?;
                 let name = file.name().to_string();
                 json_files_data.push((name, contents));
-            } else {
-                tracing::debug!("Skipping non-JSON file: {}", file.name());
+            } else if file.is_file() {
+                // Images and other non-json content
+                let mut contents = Vec::new();
+                file.read_to_end(&mut contents)?;
+                non_json_files_data.insert(file.name().to_string(), contents);
             }
         }
 
@@ -146,6 +153,7 @@ impl YomitanDict {
             tag_bank: TagBank(tag_banks),
             term_bank: TermBank(term_banks),
             term_meta_bank: TermMetaBank(term_meta_banks),
+            assets: non_json_files_data,
         })
     }
 }

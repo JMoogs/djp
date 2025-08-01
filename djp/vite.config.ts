@@ -32,5 +32,8 @@ export default defineConfig(async () => ({
       // 3. tell Vite to ignore watching `src-tauri`
       ignored: ["**/src-tauri/**"],
     },
+    fs: {
+      strict: false, // Need to access files from the dictionaries which are dynamically generated
+    }
   },
 }));

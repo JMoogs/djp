@@ -4,6 +4,10 @@ export const getDictionaryMetadata = (): Promise<DictionaryMetadata> => {
   return invoke("get_dictionary_metadata");
 };
 
+export const setSourceOrder = (order: number[]): Promise<void> => {
+  return invoke("set_source_order", { order: order });
+};
+
 export const loadYomitanDictionary = (path: String) => {
   return invoke("load_yomitan_dictionary", { dictionaryPath: path });
 };
