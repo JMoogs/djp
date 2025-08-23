@@ -136,35 +136,3 @@ impl AnkiConnectClient {
         self.post("version", None::<()>).await
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn test_deck_names() {
-        let client = AnkiConnectClient::default();
-        match client.deck_names().await {
-            Ok(decks) => println!("Decks: {:?}", decks),
-            Err(e) => eprintln!("Error fetching deck names: {}", e),
-        }
-    }
-
-    #[tokio::test]
-    async fn test_model_names() {
-        let client = AnkiConnectClient::default();
-        match client.model_names().await {
-            Ok(models) => println!("Models: {:?}", models),
-            Err(e) => eprintln!("Error fetching model names: {}", e),
-        }
-    }
-
-    #[tokio::test]
-    async fn test_model_field_names() {
-        let client = AnkiConnectClient::default();
-        match client.model_field_names("GoodNote").await {
-            Ok(fields) => println!("Fields for Basic model: {:?}", fields),
-            Err(e) => eprintln!("Error fetching model field names: {}", e),
-        }
-    }
-}
