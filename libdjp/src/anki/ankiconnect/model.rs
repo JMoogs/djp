@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::anki::ankiconnect::AnkiConnectError;
+use crate::anki::AnkiError;
 use crate::anki::ankiconnect::types::Font;
 use crate::anki::ankiconnect::types::Model;
 use crate::anki::ankiconnect::types::ModelCreator;
@@ -288,7 +288,7 @@ impl AnkiConnectClient {
         } else {
             let index = index.unwrap();
             if index < 0 {
-                return Err(AnkiConnectError::Unknown(
+                return Err(AnkiError::Unknown(
                     "Index must be a non-negative integer".to_string(),
                 ));
             }
@@ -342,7 +342,7 @@ impl AnkiConnectClient {
         size: i64,
     ) -> Result<()> {
         if size <= 0 {
-            return Err(AnkiConnectError::Unknown(
+            return Err(AnkiError::Unknown(
                 "Font size must be a positive integer".to_string(),
             ));
         }

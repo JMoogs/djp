@@ -1,6 +1,6 @@
-use super::AnkiConnectError;
 use super::Result;
 use super::types::{CardInfo, CardModificationTime, Ease};
+use crate::anki::AnkiError;
 use crate::anki::ankiconnect::AnkiConnectClient;
 use std::collections::HashMap;
 
@@ -25,7 +25,7 @@ impl AnkiConnectClient {
         ease_factors: &[i64],
     ) -> Result<Vec<bool>> {
         if card_ids.len() != ease_factors.len() {
-            return Err(AnkiConnectError::Api(
+            return Err(AnkiError::Api(
                 "Card IDs and ease factors must have the same length".to_string(),
             ));
         }

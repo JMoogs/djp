@@ -12,11 +12,25 @@ pub struct Fields {
     pub fields: HashMap<String, String>,
 }
 
+#[derive(Serialize, Deserialize, Debug, Default)]
+pub struct FieldsWithOrder {
+    #[serde(flatten)]
+    pub fields: HashMap<String, FieldOrderData>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Default)]
+pub struct FieldOrderData {
+    pub value: String,
+    pub order: i64,
+}
+
 /// Represents the options for a new note.
 #[derive(Serialize, Deserialize, Debug, Default)]
 #[serde(rename_all = "camelCase")]
-pub struct Options {
+pub struct NewNoteOptions {
     pub allow_duplicate: bool,
+    // A value of "deck" will only check for duplicates in the target deck; any other value will
+    // check the entire collection
     pub duplicate_scope: String,
     pub duplicate_scope_options: DuplicateScopeOptions,
 }
@@ -27,6 +41,7 @@ pub struct Options {
 pub struct DuplicateScopeOptions {
     pub deck_name: Option<String>,
     pub check_all_models: bool,
+    pub check_children: bool,
 }
 
 /// Structure for creating a new note.
@@ -36,11 +51,14 @@ pub struct NewNote {
     pub deck_name: String,
     pub model_name: String,
     pub fields: Fields,
-    pub options: Options,
+    pub options: NewNoteOptions,
     pub tags: Vec<String>,
-    pub audio: Vec<Media>,
-    pub video: Vec<Media>,
-    pub picture: Vec<Media>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio: Option<Vec<Media>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video: Option<Vec<Media>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture: Option<Vec<Media>>,
 }
 
 /// Represents an Anki note.
@@ -48,19 +66,60 @@ pub struct NewNote {
 #[serde(rename_all = "camelCase")]
 pub struct Note {
     pub note_id: i64,
-    pub fields: Fields,
+    pub profile: String,
     pub model_name: String,
     pub tags: Vec<String>,
+    pub fields: FieldsWithOrder,
+    #[serde(rename = "mod")]
+    pub modification: i64,
+    pub cards: Vec<i64>,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub enum NotesQuery {
+    #[serde(rename = "query")]
+    Query(String),
+    #[serde(rename = "notes")]
+    NoteIds(Vec<i64>),
 }
 
 /// Represents a media file to be added to a note.
-#[derive(Serialize, Deserialize, Debug, Default)]
+#[derive(Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Media {
-    pub url: String,
+    #[serde(flatten)]
+    pub media: MediaDataType,
     pub filename: String,
     pub skip_hash: Option<String>,
     pub fields: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaNoFields {
+    #[serde(flatten)]
+    pub media: MediaDataType,
+    pub filename: String,
+    pub skip_hash: Option<String>,
+}
+
+impl MediaNoFields {
+    pub fn add_fields(self, fields: Vec<String>) -> Media {
+        Media {
+            media: self.media,
+            filename: self.filename,
+            skip_hash: self.skip_hash,
+            fields,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaDataType {
+    Data(String),
+    Path(String),
+    Url(String),
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -246,17 +305,19 @@ pub struct Model {
     pub did: Option<i64>,
     #[serde(rename = "tmpls")]
     pub templates: Vec<ModelTemplate>,
-    #[serde(rename = "fields")]
-    pub flds: Vec<ModelField>,
+    #[serde(rename = "flds")]
+    pub fields: Vec<ModelField>,
     pub css: String,
-    #[serde(rename = "latex_pre")]
+    #[serde(rename = "latexPre")]
     pub latex_pre: String,
-    #[serde(rename = "latex_post")]
+    #[serde(rename = "latexPost")]
     pub latex_post: String,
     pub latexsvg: bool,
     pub req: Vec<(i64, String, Vec<i64>)>,
     #[serde(rename = "originalStockKind")]
     pub original_stock_kind: i64,
+    #[serde(flatten)]
+    pub other: HashMap<String, serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]

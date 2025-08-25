@@ -1770,21 +1770,21 @@ impl KanjiInfo {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Hash)]
 pub struct TermInfo {
     /// The term itself
-    term: String,
+    pub(crate) term: String,
     /// Possible readings for the term
-    readings: Vec<String>,
+    pub(crate) readings: Vec<String>,
     /// Frequencies of the term
-    frequencies: Vec<Frequency>,
+    pub(crate) frequencies: Vec<Frequency>,
     /// Definitions of the term
-    definitions: Vec<TermMeaning>,
+    pub(crate) definitions: Vec<TermMeaning>,
     /// Tags associated with the term
-    tags: Vec<TagInfo>,
+    pub(crate) tags: Vec<TagInfo>,
     /// Deinflection rules for the term
-    deinflection_rules: Vec<DeinflectionRule>,
+    pub(crate) deinflection_rules: Vec<DeinflectionRule>,
     /// Pitch information for the term
-    pitch: Vec<Pitch>,
+    pub(crate) pitch: Vec<Pitch>,
     /// IPA transcriptions for the term
-    ipa: Vec<Ipa>,
+    pub(crate) ipa: Vec<Ipa>,
 }
 
 impl TermInfo {
@@ -2063,8 +2063,8 @@ pub struct TagInfo {
 /// Frequency information for a kanji character or term
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Frequency {
-    frequency: u32,
-    source: SourceInfo,
+    pub(crate) frequency: u32,
+    pub(crate) source: SourceInfo,
 }
 
 impl Frequency {

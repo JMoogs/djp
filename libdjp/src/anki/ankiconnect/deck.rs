@@ -1,7 +1,7 @@
 use super::AnkiConnectClient;
-use super::AnkiConnectError;
 use super::Result;
 use super::types::DeckStats;
+use crate::anki::AnkiError;
 use crate::anki::ankiconnect::types::DeckConfig;
 use std::collections::HashMap;
 
@@ -48,7 +48,7 @@ impl AnkiConnectClient {
     /// Otherwise, it will do nothing and return an error
     pub async fn delete_decks(&self, deck_names: &[String], delete_cards: bool) -> Result<()> {
         if !delete_cards {
-            return Err(AnkiConnectError::Api(
+            return Err(AnkiError::Api(
                 "Cannot delete decks without also deleting cards".to_string(),
             ));
         }

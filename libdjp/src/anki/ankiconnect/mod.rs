@@ -9,29 +9,18 @@
 //! - [ ] Note Actions
 //! - [ ] Statistic Actions
 
+use crate::anki::AnkiError;
 use reqwest::Client;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use thiserror::Error;
 
 pub mod card;
 pub mod deck;
 pub mod model;
+pub mod note;
 mod types;
-use types::{NewNote, Note};
+pub use types::{Fields, Media, MediaNoFields, NewNote, NewNoteOptions, Note};
 
-type Result<T> = std::result::Result<T, AnkiConnectError>;
-
-#[derive(Error, Debug)]
-pub enum AnkiConnectError {
-    #[error("Network error: {0}")]
-    Reqwest(#[from] reqwest::Error),
-    #[error("API error: {0}")]
-    Api(String),
-    #[error("JSON serialization/deserialization error: {0}")]
-    Serde(#[from] serde_json::Error),
-    #[error("Error: {0}")]
-    Unknown(String),
-}
+type Result<T> = std::result::Result<T, AnkiError>;
 
 /// The main client for interacting with the AnkiConnect API.
 #[derive(Debug, Clone)]
@@ -97,31 +86,11 @@ impl AnkiConnectClient {
             .await?;
 
         match response.error {
-            Some(err) => Err(AnkiConnectError::Api(err)),
+            Some(err) => Err(AnkiError::Api(err)),
             None => Ok(response.result.ok_or_else(|| {
-                AnkiConnectError::Api("No result returned from AnkiConnect API".to_string())
+                AnkiError::Api("No result returned from AnkiConnect API".to_string())
             })?),
         }
-    }
-
-    // --- Note Actions ---
-
-    /// Adds a new note to a deck.
-    pub async fn add_note(&self, note: NewNote) -> Result<i64> {
-        self.post("addNote", Some(serde_json::json!({ "note": note })))
-            .await
-    }
-
-    /// Finds notes using a query.
-    pub async fn find_notes(&self, query: &str) -> Result<Vec<i64>> {
-        self.post("findNotes", Some(serde_json::json!({ "query": query })))
-            .await
-    }
-
-    /// Gets information for a list of notes.
-    pub async fn notes_info(&self, note_ids: &[i64]) -> Result<Vec<Note>> {
-        self.post("notesInfo", Some(serde_json::json!({ "notes": note_ids })))
-            .await
     }
 
     // --- Miscellaneous Actions ---
