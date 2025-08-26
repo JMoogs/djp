@@ -1,6 +1,6 @@
 // Config file
 interface Config {
-  theme: string;
+  theme?: string;
 }
 
 // A source for a definition

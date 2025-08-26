@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 
 export default function Sidebar({ setCurrentScreen }: any) {
   const daisyUiThemes = [
+    "system",
     "light",
     "dark",
     "cupcake",
@@ -38,7 +39,9 @@ export default function Sidebar({ setCurrentScreen }: any) {
     "sunset",
   ];
 
-  const [currentTheme, setCurrentTheme] = useState("light");
+  const [currentTheme, setCurrentTheme] = useState<string | undefined>(
+    undefined,
+  );
 
   useEffect(() => {
     const initializeTheme = async () => {
@@ -55,6 +58,13 @@ export default function Sidebar({ setCurrentScreen }: any) {
     event: React.ChangeEvent<HTMLSelectElement>,
   ) => {
     const newTheme = event.target.value;
+    if (newTheme === "system") {
+      document.documentElement.removeAttribute("data-theme");
+      setCurrentTheme(undefined);
+      const config = await loadConfig();
+      await saveConfig({ ...config, theme: undefined });
+      return;
+    }
     document.documentElement.setAttribute("data-theme", newTheme);
     setCurrentTheme(newTheme);
     const config = await loadConfig();

@@ -124,14 +124,13 @@ fn get_term_html(term: libdjp::dicts::TermMeaning) -> String {
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct Config {
-    theme: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    theme: Option<String>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config {
-            theme: "light".to_string(),
-        }
+        Config { theme: None }
     }
 }
 
