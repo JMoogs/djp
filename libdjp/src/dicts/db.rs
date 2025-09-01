@@ -22,6 +22,14 @@ pub(crate) fn init_database(conn: &Connection) -> Result<(), DictionaryError> {
         )",
         (),
     )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_kanji_meanings_meaning ON KanjiMeanings(meaning)",
+        (),
+    )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_kanji_meanings_kanji ON KanjiMeanings(kanji)",
+        (),
+    )?;
 
     // KanjiTags: kanji <-> tag (one kanji, many tags, with source_id)
     conn.execute(
@@ -34,6 +42,10 @@ pub(crate) fn init_database(conn: &Connection) -> Result<(), DictionaryError> {
         )",
         (),
     )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_kanji_tags_kanji ON KanjiTags(kanji)",
+        (),
+    )?;
 
     // KanjiFrequencies: kanji <-> frequency (one kanji, many frequencies, with source_id)
     conn.execute(
@@ -44,6 +56,10 @@ pub(crate) fn init_database(conn: &Connection) -> Result<(), DictionaryError> {
             PRIMARY KEY (kanji, source_id),
             FOREIGN KEY (kanji) REFERENCES Kanji(kanji) ON DELETE CASCADE
         )",
+        (),
+    )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_kanji_frequencies_kanji ON KanjiFrequencies(kanji)",
         (),
     )?;
 
@@ -70,6 +86,14 @@ pub(crate) fn init_database(conn: &Connection) -> Result<(), DictionaryError> {
         )",
         (),
     )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_term_definitions_term ON TermDefinitions(term)",
+        (),
+    )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_term_definitions_simple_index ON TermDefinitions(simple_index)",
+        (),
+    )?;
 
     // TermFrequencies: term <-> frequency (with source_id)
     conn.execute(
@@ -80,6 +104,10 @@ pub(crate) fn init_database(conn: &Connection) -> Result<(), DictionaryError> {
             PRIMARY KEY (term, frequency, source_id),
             FOREIGN KEY (term) REFERENCES Terms(term) ON DELETE CASCADE
         )",
+        (),
+    )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_term_frequencies_term ON TermFrequencies(term)",
         (),
     )?;
 
@@ -94,6 +122,10 @@ pub(crate) fn init_database(conn: &Connection) -> Result<(), DictionaryError> {
         )",
         (),
     )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_term_tags_term ON TermTags(term)",
+        (),
+    )?;
 
     // DefinitionTags: term <-> tag (for definition tags, with source_id)
     conn.execute(
@@ -106,6 +138,10 @@ pub(crate) fn init_database(conn: &Connection) -> Result<(), DictionaryError> {
         )",
         (),
     )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_definition_tags_term ON DefinitionTags(term)",
+        (),
+    )?;
 
     // DeinflectionRules: term <-> rule (with source_id)
     conn.execute(
@@ -116,6 +152,10 @@ pub(crate) fn init_database(conn: &Connection) -> Result<(), DictionaryError> {
             PRIMARY KEY (term, rule, source_id),
             FOREIGN KEY (term) REFERENCES Terms(term) ON DELETE CASCADE
         )",
+        (),
+    )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_deinflection_rules_term ON DeinflectionRules(term)",
         (),
     )?;
 
@@ -132,6 +172,14 @@ pub(crate) fn init_database(conn: &Connection) -> Result<(), DictionaryError> {
         )",
         (),
     )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_term_pitch_term ON TermPitch(term)",
+        (),
+    )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_term_pitch_reading ON TermPitch(reading)",
+        (),
+    )?;
 
     // IPA: term <-> reading <-> ipa string
     conn.execute(
@@ -142,6 +190,10 @@ pub(crate) fn init_database(conn: &Connection) -> Result<(), DictionaryError> {
             PRIMARY KEY (term, reading, ipa),
             FOREIGN KEY (term) REFERENCES Terms(term) ON DELETE CASCADE
         )",
+        (),
+    )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_term_ipa_term ON TermIpa(term)",
         (),
     )?;
 
@@ -156,13 +208,17 @@ pub(crate) fn init_database(conn: &Connection) -> Result<(), DictionaryError> {
         )",
         (),
     )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_term_sort_info_term ON TermSortInfo(term)",
+        (),
+    )?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS Tags (
-            tag TEXT NOT NULL,
+            tag TEXT NOT NULL PRIMARY KEY,
             sourceid INTEGER NOT NULL,
             data BLOB NOT NULL
-        )",
+        );",
         (),
     )?;
 
@@ -176,6 +232,14 @@ pub(crate) fn init_database(conn: &Connection) -> Result<(), DictionaryError> {
         )",
         (),
     )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_kanji_readings_reading ON KanjiReadings(reading)",
+        (),
+    )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_kanji_readings_kanji ON KanjiReadings(kanji)",
+        (),
+    )?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS TermReadings (
@@ -184,6 +248,14 @@ pub(crate) fn init_database(conn: &Connection) -> Result<(), DictionaryError> {
             PRIMARY KEY (term, reading),
             FOREIGN KEY (term) REFERENCES Terms(term) ON DELETE CASCADE
         )",
+        (),
+    )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_term_readings_reading ON TermReadings(reading)",
+        (),
+    )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_term_readings_term ON TermReadings(term)",
         (),
     )?;
 
