@@ -1,8 +1,3 @@
-// Config file
-interface Config {
-  theme?: string;
-}
-
 // A source for a definition
 // Rust: `SourceInfo`
 interface Source {
@@ -113,4 +108,44 @@ interface TermFrequenciesProps {
 interface PreFetchedDefinition {
   source: Source;
   html: string;
+}
+
+// Rust: `AnkiFieldMapping`
+interface AnkiFieldMapping {
+  model_name: string;
+  expression: string;
+  context_sentence?: string;
+  context_sentence_furigana?: string;
+  context_sentence_translation?: string;
+  furigana?: string;
+  expression_audio?: string;
+  expression_image?: string;
+  expression_video?: string;
+  source_url?: string;
+  source_title?: string;
+  frequencies?: string;
+  frequency_average?: string;
+  pitch?: string;
+  meanings?: string;
+}
+
+/*
+ * Information needed to create an Anki card
+ * Rust: `AnkiCardInfo`
+ */
+interface AnkiCardInfo {
+  expression: string;
+  context_sentence?: string;
+  context_sentence_furigana?: string;
+  context_sentence_translation?: string;
+  furigana?: string;
+  expression_audio?: any;
+  expression_image?: any;
+  expression_video?: any;
+  source_url?: string;
+  source_title?: string;
+  frequencies: any[];
+  pitch: any[];
+  meanings: string[];
+  tags: string[];
 }

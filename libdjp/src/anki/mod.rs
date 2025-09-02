@@ -6,6 +6,7 @@ use crate::{
     anki::ankiconnect::{AnkiConnectClient, MediaNoFields, NewNote, NewNoteOptions},
     dicts::{Pitch, TermInfo},
 };
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 #[derive(Error, Debug)]
@@ -28,6 +29,7 @@ pub mod ankiconnect;
 ///
 /// By converting to and from this format, we can easily change the card type of an Anki card or
 /// add/remove information.
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AnkiCardInfo {
     /// The expression/term in the target language (e.g. a Japanese word)
     pub expression: String,
@@ -85,6 +87,7 @@ impl AnkiCardInfo {
 /// A mapping from the fields in a specific Anki note type to the fields in `AnkiCardInfo`. Expects
 /// a string for each field that corresponds to the field name in Anki. If a field is not used, it
 /// can be set to `None`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AnkiFieldMapping {
     /// The name of the Anki note type (model) that this mapping corresponds to
     pub model_name: String,
@@ -268,7 +271,8 @@ async fn get_cards_in_deck(
     Ok(card_ids)
 }
 
-async fn add_card(
+/// Add a new card to the specified deck using the provided `AnkiCardInfo` and `AnkiFieldMapping`.
+pub async fn add_card(
     client: &AnkiConnectClient,
     deck_name: &str,
     card_info: &AnkiCardInfo,

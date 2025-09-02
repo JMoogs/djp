@@ -1,4 +1,4 @@
-import { loadConfig, saveConfig } from "./ffi";
+import { getTheme, setTheme } from "./ffi";
 import "./style.css";
 import { useState, useEffect } from "react";
 
@@ -45,10 +45,10 @@ export default function Sidebar({ setCurrentScreen }: any) {
 
   useEffect(() => {
     const initializeTheme = async () => {
-      const config = await loadConfig();
-      if (config.theme) {
-        document.documentElement.setAttribute("data-theme", config.theme);
-        setCurrentTheme(config.theme);
+      const theme = await getTheme();
+      if (theme) {
+        document.documentElement.setAttribute("data-theme", theme);
+        setCurrentTheme(theme);
       }
     };
     initializeTheme();
@@ -61,14 +61,12 @@ export default function Sidebar({ setCurrentScreen }: any) {
     if (newTheme === "system") {
       document.documentElement.removeAttribute("data-theme");
       setCurrentTheme(undefined);
-      const config = await loadConfig();
-      await saveConfig({ ...config, theme: undefined });
+      await setTheme(undefined);
       return;
     }
     document.documentElement.setAttribute("data-theme", newTheme);
     setCurrentTheme(newTheme);
-    const config = await loadConfig();
-    await saveConfig({ ...config, theme: newTheme });
+    await setTheme(newTheme);
   };
 
   return (
@@ -82,6 +80,7 @@ export default function Sidebar({ setCurrentScreen }: any) {
           text="Lookup"
           onClick={() => setCurrentScreen("lookup")}
         />
+        <SidebarButton text="Anki" onClick={() => setCurrentScreen("anki")} />
         <SidebarButton text="Debug" onClick={() => setCurrentScreen("debug")} />
       </div>
 

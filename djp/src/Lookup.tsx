@@ -1,5 +1,13 @@
 import { useState } from "react";
-import { getDictionaryMetadata, getTermHtml, lookupAll } from "./ffi";
+import {
+  addNoteToAnki,
+  getAnkiTargetDeck,
+  getAnkiTargetModel,
+  getCardInfoFromTerm,
+  getDictionaryMetadata,
+  getTermHtml,
+  lookupAll,
+} from "./ffi";
 import React from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 
@@ -237,6 +245,7 @@ const TermCard: React.FC<TermCardProps> = ({ term }) => {
   const [definitionsWithHtml, setDefinitionsWithHtml] = React.useState<
     Array<{ source: Source; html: string }>
   >([]);
+  const [isAdded, setIsAdded] = React.useState(false);
 
   React.useEffect(() => {
     const fetchAllDefinitionHtml = async () => {
@@ -278,9 +287,43 @@ const TermCard: React.FC<TermCardProps> = ({ term }) => {
     }
   });
 
+  // Add term to Anki
+  const addTermToAnki = async () => {
+    if (isAdded) {
+      return;
+    }
+    try {
+      const cardInfo = await getCardInfoFromTerm(term);
+      // Get deck and model names from settings
+      const deckName = await getAnkiTargetDeck();
+      if (!deckName) {
+        console.error("No Anki deck configured.");
+        return;
+      }
+      const modelName = await getAnkiTargetModel();
+      if (!modelName) {
+        console.error("No Anki model configured.");
+        return;
+      }
+      await addNoteToAnki(deckName, modelName, cardInfo);
+      setIsAdded(true);
+    } catch (err) {
+      console.error("Failed to add note to Anki:", err);
+    }
+  };
+
   return (
     <div className="bg-base-100 p-4 rounded-md border border-base-300">
-      <h2 className="text-2xl font-bold text-secondary mb-2">{term.term}</h2>
+      <div className="flex items-center justify-between">
+        <h2 className="text-2xl font-bold text-secondary mb-2">{term.term}</h2>
+        <button
+          className="btn btn-secondary p-2"
+          onClick={addTermToAnki}
+          disabled={isAdded}
+        >
+          {isAdded ? "Added" : "Add to Anki"}
+        </button>
+      </div>
       {readingsWithPitch.length > 0 && (
         <p className="text-base text-base-content">
           <strong className="text-primary">
