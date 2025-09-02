@@ -141,7 +141,6 @@
             display: block;
             height: 1em;
             width: auto;
-            filter: invert(var(--dark-mode-svg-invert, 0));
         }
 
         [data-name="分書"] {
@@ -153,7 +152,6 @@
             display: block;
             height: 1em;
             width: auto;
-            filter: invert(var(--dark-mode-svg-invert, 0));
         }
 
         [data-name="由来"] > span,
@@ -182,7 +180,6 @@
             display: block;
             height: 1em;
             width: auto;
-            filter: invert(var(--dark-mode-svg-invert, 0));
         }
 
         /* Specific rule for the '━' (見出相当部) symbol */
