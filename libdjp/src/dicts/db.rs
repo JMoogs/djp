@@ -215,12 +215,13 @@ pub(crate) fn init_database(conn: &Connection) -> Result<(), DictionaryError> {
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS Tags (
-            tag TEXT NOT NULL PRIMARY KEY,
+            tag TEXT NOT NULL,
             sourceid INTEGER NOT NULL,
             data BLOB NOT NULL
         );",
         (),
     )?;
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_tags_tag ON Tags(tag)", ())?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS KanjiReadings (
