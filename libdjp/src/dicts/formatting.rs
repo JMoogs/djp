@@ -2,19 +2,11 @@ use super::{
     ComplexContent, ComplexContentType, Frequency, Meaning, TermDefinition, TermMeaning,
     yomitan::Style,
 };
-use std::collections::HashMap; // Assuming these are needed for the other structs
-
-// NOTE: The definitions for the following structs are assumed to exist in `super`.
-// ComplexContent, ComplexContentType, Frequency, Meaning, Reading,
-// TermDefinition, TermMeaning, yomitan::Style, DecorationLine, NumberOrString
-
-// --- ToHtml Trait Definition ---
+use std::collections::HashMap;
 
 pub trait ToHtml {
     fn to_html(&self) -> String;
 }
-
-// --- Generic Implementations ---
 
 impl<T> ToHtml for Vec<T>
 where
@@ -41,8 +33,6 @@ impl ToHtml for String {
         self.replace("\n", "<br>")
     }
 }
-
-// --- Specific Type Implementations ---
 
 impl ToHtml for Meaning {
     fn to_html(&self) -> String {

@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
-import { lookupAll } from "./ffi";
+import { lookupTermByMeaning } from "./ffi";
 
 export default function Debug() {
   // Load a kanji so we can view the data structure
   const [kanjiData, setKanjiData] = useState<any>(null);
 
   const loadKanji = () => {
-    lookupAll("語")
+    lookupTermByMeaning("japan")
       .then((data) => {
         console.log("Kanji data loaded:", data);
         setKanjiData(data);
