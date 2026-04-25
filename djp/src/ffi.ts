@@ -8,7 +8,7 @@ export const setSourceOrder = (order: number[]): Promise<void> => {
   return invoke("set_source_order", { order: order });
 };
 
-export const loadYomitanDictionary = (path: String) => {
+export const loadYomitanDictionary = (path: string) => {
   return invoke("load_yomitan_dictionary", { dictionaryPath: path });
 };
 

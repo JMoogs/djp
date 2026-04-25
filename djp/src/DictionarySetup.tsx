@@ -7,23 +7,6 @@ import {
 } from "./ffi.ts";
 import { open } from "@tauri-apps/plugin-dialog";
 
-interface DictionaryMetadata {
-  created: string;
-  path: string;
-  dictionaries: DictionaryInfo[];
-  last_source_id: number;
-  source_order: number[];
-}
-
-interface DictionaryInfo {
-  id: number;
-  title: string;
-  revision: string;
-  author: string;
-  description: string | null;
-  frequency_mode: string | null;
-}
-
 export default function DictionarySetup() {
   const [meta, setMeta] = useState<DictionaryMetadata | null>(null);
 

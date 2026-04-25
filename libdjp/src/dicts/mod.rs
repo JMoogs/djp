@@ -266,12 +266,10 @@ impl Dictionary {
 
         tracing::info!("Loaded dictionary from {}", path.as_ref().display());
 
-        let dict = Dictionary {
+        Ok(Dictionary {
             metadata,
             database: db,
-        };
-
-        return Ok(dict);
+        })
     }
 
     /// Create a new dictionary at the given path
@@ -303,9 +301,7 @@ impl Dictionary {
 
         tracing::info!("Created new dictionary at {}", path.as_ref().display());
 
-        let dict = Dictionary { metadata, database };
-
-        return Ok(dict);
+        Ok(Dictionary { metadata, database })
     }
 
     /// Lookup a kanji character in the dictionary
@@ -432,6 +428,16 @@ impl Dictionary {
         // Remove duplicates in place
         let mut seen = std::collections::HashSet::new();
         res.retain(|x| seen.insert(x.clone()));
+
+        // Sort terms by frequency rank. Uses the minimum frequency value across all sources as a
+        // proxy for overall commonness. This is naive — it doesn't distinguish rank-based (lower =
+        // more common) from occurrence-based (higher = more common) frequency modes — but is a
+        // significant improvement over insertion order for rank-based dictionaries (the common case).
+        res.sort_by_key(|info| match info {
+            Info::Term(t) => t.frequencies.iter().map(|f| f.frequency).min().unwrap_or(u32::MAX),
+            Info::Kanji(_) => u32::MAX,
+        });
+
         res
     }
 
@@ -479,7 +485,7 @@ impl Dictionary {
         tracing::info!("Adding Yomitan dictionary '{}'...", source_info.title);
 
         // Check if we already have the dictionary, and if so, skip adding it
-        // TODO: Check versions and update older dictionaries with newer ones
+        // Deduplication by title — version-aware updates are not yet implemented
         if self
             .metadata
             .dictionaries
@@ -523,7 +529,7 @@ impl Dictionary {
         // Add tag data
         for tag in dict.tag_bank.0 {
             let yomitan::Tag(name, category, relevance, description, _) = tag;
-            let category = if category == "" { None } else { Some(category) };
+            let category = (!category.is_empty()).then_some(category);
             let tag_info = TagInfoInner {
                 name,
                 category,
@@ -1156,7 +1162,7 @@ impl PartialOrd for ComplexContent {
         if self.open != other.open {
             return self.open.partial_cmp(&other.open);
         }
-        return Some(std::cmp::Ordering::Equal);
+        Some(std::cmp::Ordering::Equal)
     }
 }
 
@@ -1688,24 +1694,6 @@ impl KanjiInfo {
         self.frequencies.clone()
     }
 
-    /// Deduplicate the readings, meanings, tags, and frequencies
-    fn dedup(&mut self) {
-        self.onyomi.sort();
-        self.onyomi.dedup();
-
-        self.kunyomi.sort();
-        self.kunyomi.dedup();
-
-        self.meanings.sort();
-        self.meanings.dedup();
-
-        self.tags.sort();
-        self.tags.dedup();
-
-        self.frequencies.sort();
-        self.frequencies.dedup();
-    }
-
     /// Create a `KanjiInfo` from `KanjiInfoInner` and a dictionary to get the source info from
     fn from_inner(dict: &Dictionary, kanji: KanjiInfoInner) -> Self {
         let meanings = kanji
@@ -1826,29 +1814,6 @@ impl TermInfo {
     /// Get all IPA transcriptions for the term
     pub fn get_ipa(&self) -> Vec<Ipa> {
         self.ipa.clone()
-    }
-
-    fn dedup(&mut self) {
-        self.readings.sort();
-        self.readings.dedup();
-
-        self.frequencies.sort();
-        self.frequencies.dedup();
-
-        self.definitions.sort();
-        self.definitions.dedup();
-
-        self.tags.sort();
-        self.tags.dedup();
-
-        self.deinflection_rules.sort();
-        self.deinflection_rules.dedup();
-
-        self.pitch.sort();
-        self.pitch.dedup();
-
-        self.ipa.sort();
-        self.ipa.dedup();
     }
 
     fn from_inner(dict: &Dictionary, term: TermInfoInner) -> Self {
@@ -2031,9 +1996,6 @@ pub struct TermMeaning {
 }
 
 impl TermMeaning {
-    // TODO: Determine how to handle returning definitions - maybe only give options to return html
-    // or some other format?
-
     /// Get the definition as a html string
     pub fn get_definition_html(&self) -> String {
         self.definition.to_html()

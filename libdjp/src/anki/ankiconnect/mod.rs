@@ -2,12 +2,8 @@
 //! Currently implemented actions:
 //! - [X] Card Actions
 //! - [X] Deck Actions
-//! - [ ] Graphical Actions
-//! - [ ] Media Actions
-//! - [ ] Miscellaneous Actions
 //! - [X] Model Actions
-//! - [ ] Note Actions
-//! - [ ] Statistic Actions
+//! - [X] Note Actions (partial)
 
 use crate::anki::AnkiError;
 use reqwest::Client;
@@ -43,6 +39,15 @@ struct AnkiConnectResponse<T> {
     error: Option<String>,
 }
 
+impl Default for AnkiConnectClient {
+    fn default() -> Self {
+        Self {
+            client: Client::new(),
+            url: String::from("http://localhost:8765"),
+        }
+    }
+}
+
 impl AnkiConnectClient {
     /// Creates a new `AnkiConnectClient`.
     ///
@@ -53,14 +58,6 @@ impl AnkiConnectClient {
         Self {
             client: Client::new(),
             url: url.to_string(),
-        }
-    }
-
-    /// Creates a new `AnkiConnectClient` with the default URL
-    pub fn default() -> Self {
-        Self {
-            client: Client::new(),
-            url: String::from("http://localhost:8765"),
         }
     }
 

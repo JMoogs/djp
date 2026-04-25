@@ -31,7 +31,6 @@ export default function Lookup() {
 
     try {
       const lookup: TermOrKanji[] = await lookupAll(term);
-      console.log(lookup);
       // Split the lookup into two parts: one for Kanji and one for Terms
       fetchedKanji = lookup
         .filter((item) => "Kanji" in item)
@@ -330,6 +329,12 @@ const TermCard: React.FC<TermCardProps> = ({ term }) => {
             {readingsWithPitch.length > 1 ? "Readings:" : "Reading:"}
           </strong>{" "}
           {readingsWithPitch.join(", ")}
+        </p>
+      )}
+      {term.ipa.length > 0 && (
+        <p className="text-base text-base-content mt-1">
+          <strong className="text-primary">IPA:</strong>{" "}
+          {term.ipa.map((i) => `${i.reading}: [${i.ipa}]`).join(", ")}
         </p>
       )}
       {/* Pass the pre-fetched HTML definitions to TermDefinitions */}

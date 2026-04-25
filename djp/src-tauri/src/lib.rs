@@ -70,7 +70,6 @@ pub struct AppState {
     pub config: Mutex<Config>,
 }
 
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 #[tauri::command]
 fn get_dictionary_metadata(state: tauri::State<'_, AppState>) -> DictionaryMetadata {
     let dict = &state.dictionary;
@@ -83,14 +82,9 @@ fn load_yomitan_dictionary(
     dictionary_path: String,
 ) -> Result<(), String> {
     let mut dict = state.dictionary.lock().unwrap();
-    println!("Locked dictionary for loading Yomitan dictionary");
-
     let yt_dict =
         libdjp::dicts::YomitanDict::from_zip(&dictionary_path).map_err(|err| err.to_string())?;
-    println!("Loaded Yomitan dictionary from zip: {}", dictionary_path);
-
     dict.add_yomitan(yt_dict).map_err(|err| err.to_string())?;
-    println!("Added Yomitan dictionary to the main dictionary");
     Ok(())
 }
 
@@ -212,7 +206,7 @@ fn remove_dictionary(state: tauri::State<'_, AppState>, source_id: SourceID) -> 
 #[tauri::command]
 fn set_source_order(state: tauri::State<'_, AppState>, order: Vec<SourceID>) -> Result<(), String> {
     let mut dict = state.dictionary.lock().unwrap();
-    dict.set_source_order(order.clone())
+    dict.set_source_order(order)
         .map_err(|err| err.to_string())?;
     Ok(())
 }
@@ -289,7 +283,15 @@ async fn save_anki_field_mapping(
     mapping: AnkiFieldMapping,
 ) -> Result<(), String> {
     let config = &mut state.config.lock().unwrap();
-    config.anki_field_mappings.push(mapping);
+    if let Some(existing) = config
+        .anki_field_mappings
+        .iter_mut()
+        .find(|m| m.model_name == mapping.model_name)
+    {
+        *existing = mapping;
+    } else {
+        config.anki_field_mappings.push(mapping);
+    }
     config.save()?;
     Ok(())
 }

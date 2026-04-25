@@ -77,9 +77,7 @@ export default function Anki() {
     }
   };
 
-  // Load target deck and model from bankend
   const loadTargetSettings = async () => {
-    console.log("Loading target deck/model...");
     try {
       setLoading(true);
       setError(null);
@@ -87,7 +85,6 @@ export default function Anki() {
       const targetModel = await getAnkiTargetModel();
       if (targetDeck) {
         setSelectedDeck(targetDeck);
-        console.log("Loaded target deck:", targetDeck);
       }
       if (targetModel) {
         setSelectedTargetModel(targetModel);

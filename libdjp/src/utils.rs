@@ -48,7 +48,7 @@ pub fn katakana_to_hiragana_str(s: &str) -> String {
 }
 
 /// Convert a string of romaji to hiragana
-pub fn romaji_to_hirgana(s: &str) -> String {
+pub fn romaji_to_hiragana(s: &str) -> String {
     let mut res = String::new();
     let mut buf = String::new();
     let mut chars = s.chars().collect::<VecDeque<char>>();
@@ -213,17 +213,11 @@ fn try_convert(s: &str) -> Option<String> {
         x if x.len() < 2 => None,
         // Check for double consonants (e.g. "kka") to convert to small tsu (っ)
         x => {
+            // At this point x.len() >= 2 (bytes). For pure ASCII romaji this guarantees
+            // at least 2 characters, but guard against unexpected multi-byte input.
             let mut chars = x.chars();
-            if chars.clone().count() < 2 {
-                panic!(
-                    "OFFENDER: {}, Input: |{}|, Bytes: {:x?}",
-                    x,
-                    s,
-                    s.as_bytes()
-                );
-            }
-            let first = chars.next().expect("string of minimum length 2");
-            let second = chars.next().expect("string of minimum length 2");
+            let first = chars.next().expect("non-empty input guaranteed by match guard");
+            let second = chars.next().expect("multi-byte single character in romaji input");
             if first != second {
                 return None;
             } else {
@@ -239,7 +233,7 @@ fn try_convert(s: &str) -> Option<String> {
 
 /// Convert a string of romaji to katakana
 pub fn romaji_to_katakana(s: &str) -> String {
-    hiragana_to_katakana_str(romaji_to_hirgana(s).as_str())
+    hiragana_to_katakana_str(romaji_to_hiragana(s).as_str())
 }
 
 /// Convery a string of kana to hiragana or a string of romaji to hiragana. Returns None if the
@@ -248,7 +242,7 @@ pub fn all_to_hiragana(s: &str) -> Option<String> {
     if s.chars().all(is_kana) {
         return Some(katakana_to_hiragana_str(s));
     } else if s.chars().all(|c| c.is_ascii_alphabetic()) {
-        return Some(romaji_to_hirgana(s));
+        return Some(romaji_to_hiragana(s));
     } else {
         None
     }
@@ -321,11 +315,11 @@ mod tests {
         ];
 
         for (r, h) in romaji.iter().zip(hiragana.iter()) {
-            assert_eq!(romaji_to_hirgana(r), *h);
+            assert_eq!(romaji_to_hiragana(r), *h);
         }
 
         assert_eq!(
-            romaji_to_hirgana(
+            romaji_to_hiragana(
                 "Mukashi, miyako no chikaku no mura ni taketori no okina to yobarete iru ojiisan ga imashita."
             ),
             "むかし、 みやこ の ちかく の むら に たけとり の おきな と よばれて いる おじいさん が いました。"

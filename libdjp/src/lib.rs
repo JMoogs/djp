@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 pub mod anki;
 pub mod dicts;
 pub mod utils;
@@ -39,14 +37,9 @@ mod tests {
             }
         }
 
-        // Shorter test
-        // let dict_paths = dict_paths.into_iter().take(10).collect::<Vec<_>>();
-
         let mut dict = Dictionary::load_or_create("djpdict").unwrap();
-
         let mut yomitan_dicts = Vec::new();
 
-        // ... then into the dictionary
         for d in dict_paths {
             let yomitan_dict = YomitanDict::from_zip(&d);
             match yomitan_dict {

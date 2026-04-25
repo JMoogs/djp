@@ -2,7 +2,11 @@ import { getTheme, setTheme } from "./ffi";
 import "./style.css";
 import { useState, useEffect } from "react";
 
-export default function Sidebar({ setCurrentScreen }: any) {
+export default function Sidebar({
+  setCurrentScreen,
+}: {
+  setCurrentScreen: (screen: string) => void;
+}) {
   const daisyUiThemes = [
     "system",
     "light",
@@ -81,7 +85,6 @@ export default function Sidebar({ setCurrentScreen }: any) {
           onClick={() => setCurrentScreen("lookup")}
         />
         <SidebarButton text="Anki" onClick={() => setCurrentScreen("anki")} />
-        <SidebarButton text="Debug" onClick={() => setCurrentScreen("debug")} />
       </div>
 
       <div className="p-2">

@@ -8,12 +8,9 @@ export default function Debug() {
   const loadKanji = () => {
     lookupTermByMeaning("japan")
       .then((data) => {
-        console.log("Kanji data loaded:", data);
         setKanjiData(data);
       })
-      .catch((error) => {
-        console.log("Error loading kanji data:", error);
-      });
+      .catch(console.error);
   };
 
   useEffect(() => {
@@ -31,12 +28,6 @@ export default function Debug() {
         {JSON.stringify(kanjiData, null, 2)}
       </pre>
 
-      <button
-        className="btn btn-primary mt-4"
-        onClick={() => alert("Got removed")}
-      >
-        Rebuild Index
-      </button>
     </>
   );
 }

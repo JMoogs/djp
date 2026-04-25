@@ -262,6 +262,7 @@ impl From<TermInfo> for AnkiCardInfo {
     }
 }
 
+#[cfg(test)]
 async fn get_cards_in_deck(
     client: &AnkiConnectClient,
     deck_name: &str,
