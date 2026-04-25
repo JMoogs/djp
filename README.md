@@ -52,7 +52,7 @@ Override the port with the `PORT` environment variable. CORS is permissive by de
 | Desktop runtime | [Tauri 2](https://v2.tauri.app/) |
 | Backend | Rust |
 | Database | SQLite via [rusqlite](https://github.com/rusqlite/rusqlite) |
-| Serialisation | [bincode](https://github.com/bincode-org/bincode) (entry storage), serde_json (Yomitan parsing) |
+| Serialisation | [bincode](https://sr.ht/~stygianentity/bincode/) (entry storage), serde_json (Yomitan parsing) |
 | Frontend | React 18 + TypeScript |
 | Styling | Tailwind CSS + DaisyUI |
 | Build tooling | Vite |
@@ -88,4 +88,4 @@ djp does not ship with dictionary data. On first launch, open **Dictionary Setup
 
 ### Anki integration
 
-djp connects to [AnkiConnect](https://foosoft.net/projects/anki-connect/) running on `localhost:8765`. In the **Anki** screen, select a target deck and note type, then map djp fields to your note's fields. Once configured, any vocabulary result can be sent to Anki in a single click from the **Lookup** screen.
+djp connects to [AnkiConnect](https://git.sr.ht/~foosoft/anki-connect) running on `localhost:8765`. In the **Anki** screen, select a target deck and note type, then map djp fields to your note's fields. Once configured, any vocabulary result can be sent to Anki in a single click from the **Lookup** screen.
