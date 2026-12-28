@@ -50,7 +50,7 @@ impl AnkiConnectClient {
         new_data: HashMap<String, String>,
         warning_check: bool,
     ) -> Result<Vec<bool>> {
-        let (keys, values): (Vec<_>, Vec<_>) = new_data.into_iter().map(|(k, v)| (k, v)).unzip();
+        let (keys, values): (Vec<_>, Vec<_>) = new_data.into_iter().unzip();
         let params = if warning_check {
             serde_json::json!({
                 "cardId": card_id,

@@ -276,17 +276,7 @@ impl AnkiConnectClient {
         field_name: &str,
         index: Option<i64>,
     ) -> Result<()> {
-        if index.is_none() {
-            self.post(
-                "modelFieldAdd",
-                Some(serde_json::json!({
-                    "modelName": model_name,
-                    "fieldName": field_name,
-                })),
-            )
-            .await
-        } else {
-            let index = index.unwrap();
+        if let Some(index) = index {
             if index < 0 {
                 return Err(AnkiError::Unknown(
                     "Index must be a non-negative integer".to_string(),
@@ -298,6 +288,15 @@ impl AnkiConnectClient {
                     "modelName": model_name,
                     "fieldName": field_name,
                     "index": index
+                })),
+            )
+            .await
+        } else {
+            self.post(
+                "modelFieldAdd",
+                Some(serde_json::json!({
+                    "modelName": model_name,
+                    "fieldName": field_name,
                 })),
             )
             .await

@@ -5,15 +5,17 @@ use std::sync::Mutex;
 
 use libdjp::{
     anki::{ankiconnect::AnkiConnectClient, AnkiFieldMapping},
-    dicts::{DictionaryMetadata, Info, KanjiInfo, SourceID, TermInfo},
+    dicts::{
+        Dictionary, DictionaryMetadata, Info, KanjiInfo, Segment, SourceID, TermInfo, YomitanDict,
+    },
 };
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Load our dictionary failing if it cannot be loaded
-    let dictionary = match dictionary::setup_dictionary() {
-        Ok(dictionary) => dictionary,
+    let (dictionary, reader) = match dictionary::setup_dictionary() {
+        Ok(dictionaries) => dictionaries,
         Err(e) => {
             eprintln!("Error setting up dictionary: {}", e);
             eprintln!("Exiting...");
@@ -27,6 +29,7 @@ pub fn run() {
         .setup(|app| {
             app.manage(AppState {
                 dictionary: Mutex::new(dictionary),
+                reader: Mutex::new(reader),
                 ankiconnect_client: AnkiConnectClient::default(),
                 config: Mutex::new(Config::load().unwrap_or_default()),
             });
@@ -42,6 +45,7 @@ pub fn run() {
             lookup_term_by_reading,
             lookup_term_by_meaning,
             lookup_all,
+            scan_text,
             get_term_html,
             remove_dictionary,
             set_source_order,
@@ -65,69 +69,164 @@ pub fn run() {
 }
 
 pub struct AppState {
-    pub dictionary: Mutex<libdjp::dicts::Dictionary>,
+    /// The read-write dictionary. Only importing, removing and reordering dictionaries lock it,
+    /// and an import holds it for as long as it is writing to the database.
+    pub dictionary: Mutex<Dictionary>,
+    /// A read-only handle to the same dictionary, with its own SQLite connection, used by every
+    /// lookup. The database is in WAL mode, so reading through it does not wait for the writer.
+    pub reader: Mutex<Dictionary>,
     pub ankiconnect_client: AnkiConnectClient,
     pub config: Mutex<Config>,
 }
 
-#[tauri::command]
+/// The event the frontend listens to while a dictionary is being imported
+const IMPORT_PROGRESS_EVENT: &str = "dictionary-import-progress";
+
+/// The payload of `IMPORT_PROGRESS_EVENT`
+#[derive(serde::Serialize, Clone)]
+#[serde(tag = "stage", rename_all = "lowercase")]
+enum ImportEvent {
+    /// The zip is being opened and its index read. There is no count for this stage.
+    Parsing,
+    /// Entries are being read from the zip and written to the database. The counts are bytes
+    /// of the dictionary's data files.
+    Inserting { done: usize, total: usize },
+}
+
+/// Run a change to the dictionary on a thread for blocking work, then let the read-only handle
+/// know about it.
+///
+/// Tauri runs commands that are not `async` on the main thread, the one that draws the window.
+/// Anything slow has to leave it, or the window stops responding until the command returns.
+async fn modify_dictionary<T: Send + 'static>(
+    app: tauri::AppHandle,
+    change: impl FnOnce(&mut Dictionary) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let result = change(&mut state.dictionary.lock().unwrap())?;
+        state
+            .reader
+            .lock()
+            .unwrap()
+            .reload_metadata()
+            .map_err(|err| err.to_string())?;
+        Ok(result)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+// The lookups below are marked `async` so that Tauri runs them on its thread pool instead of the
+// main thread. They only lock `reader`, which is never held for longer than a lookup.
+
+#[tauri::command(async)]
 fn get_dictionary_metadata(state: tauri::State<'_, AppState>) -> DictionaryMetadata {
-    let dict = &state.dictionary;
-    dict.lock().unwrap().get_metadata().clone()
+    state.reader.lock().unwrap().get_metadata().clone()
 }
 
 #[tauri::command]
-fn load_yomitan_dictionary(
-    state: tauri::State<'_, AppState>,
+async fn load_yomitan_dictionary(
+    app: tauri::AppHandle,
     dictionary_path: String,
 ) -> Result<(), String> {
-    let mut dict = state.dictionary.lock().unwrap();
-    let yt_dict =
-        libdjp::dicts::YomitanDict::from_zip(&dictionary_path).map_err(|err| err.to_string())?;
-    dict.add_yomitan(yt_dict).map_err(|err| err.to_string())?;
-    Ok(())
+    // Opening the zip needs no access to the dictionary, so it is done before taking the lock.
+    // The entries themselves are read a batch at a time during the import.
+    let _ = app.emit(IMPORT_PROGRESS_EVENT, ImportEvent::Parsing);
+    let yt_dict = tauri::async_runtime::spawn_blocking(move || {
+        YomitanDict::from_zip(&dictionary_path).map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())??;
+
+    let events = app.clone();
+    modify_dictionary(app, move |dict| {
+        dict.add_yomitan_with_progress(yt_dict, |progress| {
+            let _ = events.emit(
+                IMPORT_PROGRESS_EVENT,
+                ImportEvent::Inserting {
+                    done: progress.done,
+                    total: progress.total,
+                },
+            );
+        })
+        .map_err(|err| err.to_string())
+    })
+    .await
 }
 
-#[tauri::command]
-fn lookup_kanji(state: tauri::State<'_, AppState>, kanji: char) -> Option<KanjiInfo> {
-    let dict = state.dictionary.lock().unwrap();
-    dict.lookup_kanji(kanji)
+// A lookup that cannot read the database (the file is locked or damaged) returns the error to
+// the frontend, where the promise is rejected, instead of taking the app down.
+
+#[tauri::command(async)]
+fn lookup_kanji(
+    state: tauri::State<'_, AppState>,
+    kanji: char,
+) -> Result<Option<KanjiInfo>, String> {
+    let dict = state.reader.lock().unwrap();
+    dict.try_lookup_kanji(kanji).map_err(|err| err.to_string())
 }
 
-#[tauri::command]
-fn lookup_kanji_by_reading(state: tauri::State<'_, AppState>, reading: String) -> Vec<KanjiInfo> {
-    let dict = state.dictionary.lock().unwrap();
-    dict.lookup_kanji_by_reading(&reading)
+#[tauri::command(async)]
+fn lookup_kanji_by_reading(
+    state: tauri::State<'_, AppState>,
+    reading: String,
+) -> Result<Vec<KanjiInfo>, String> {
+    let dict = state.reader.lock().unwrap();
+    dict.try_lookup_kanji_by_reading(&reading)
+        .map_err(|err| err.to_string())
 }
 
-#[tauri::command]
-fn lookup_kanji_by_meaning(state: tauri::State<'_, AppState>, meaning: String) -> Vec<KanjiInfo> {
-    let dict = state.dictionary.lock().unwrap();
-    dict.lookup_kanji_by_meaning(&meaning)
+#[tauri::command(async)]
+fn lookup_kanji_by_meaning(
+    state: tauri::State<'_, AppState>,
+    meaning: String,
+) -> Result<Vec<KanjiInfo>, String> {
+    let dict = state.reader.lock().unwrap();
+    dict.try_lookup_kanji_by_meaning(&meaning)
+        .map_err(|err| err.to_string())
 }
 
-#[tauri::command]
-fn lookup_term(state: tauri::State<'_, AppState>, term: String) -> Option<TermInfo> {
-    let dict = state.dictionary.lock().unwrap();
-    dict.lookup_term(&term)
+#[tauri::command(async)]
+fn lookup_term(
+    state: tauri::State<'_, AppState>,
+    term: String,
+) -> Result<Option<TermInfo>, String> {
+    let dict = state.reader.lock().unwrap();
+    dict.try_lookup_term(&term).map_err(|err| err.to_string())
 }
 
-#[tauri::command]
-fn lookup_term_by_reading(state: tauri::State<'_, AppState>, reading: String) -> Vec<TermInfo> {
-    let dict = state.dictionary.lock().unwrap();
-    dict.lookup_term_by_reading(&reading)
+#[tauri::command(async)]
+fn lookup_term_by_reading(
+    state: tauri::State<'_, AppState>,
+    reading: String,
+) -> Result<Vec<TermInfo>, String> {
+    let dict = state.reader.lock().unwrap();
+    dict.try_lookup_term_by_reading(&reading)
+        .map_err(|err| err.to_string())
 }
 
-#[tauri::command]
-fn lookup_term_by_meaning(state: tauri::State<'_, AppState>, meaning: String) -> Vec<TermInfo> {
-    let dict = state.dictionary.lock().unwrap();
-    dict.lookup_term_by_meaning(&meaning)
+#[tauri::command(async)]
+fn lookup_term_by_meaning(
+    state: tauri::State<'_, AppState>,
+    meaning: String,
+) -> Result<Vec<TermInfo>, String> {
+    let dict = state.reader.lock().unwrap();
+    dict.try_lookup_term_by_meaning(&meaning)
+        .map_err(|err| err.to_string())
 }
 
-#[tauri::command]
-fn lookup_all(state: tauri::State<'_, AppState>, term: String) -> Vec<Info> {
-    let dict = state.dictionary.lock().unwrap();
-    dict.lookup_all(&term)
+#[tauri::command(async)]
+fn lookup_all(state: tauri::State<'_, AppState>, term: String) -> Result<Vec<Info>, String> {
+    let dict = state.reader.lock().unwrap();
+    dict.try_lookup_all(&term).map_err(|err| err.to_string())
+}
+
+/// Split a sentence into dictionary words, for the frontend to show as words to click on
+#[tauri::command(async)]
+fn scan_text(state: tauri::State<'_, AppState>, text: String) -> Result<Vec<Segment>, String> {
+    let dict = state.reader.lock().unwrap();
+    dict.try_scan(&text).map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -197,18 +296,19 @@ impl Config {
 }
 
 #[tauri::command]
-fn remove_dictionary(state: tauri::State<'_, AppState>, source_id: SourceID) -> Result<(), String> {
-    let mut dict = state.dictionary.lock().unwrap();
-    dict.remove_dict(source_id).map_err(|err| err.to_string())?;
-    Ok(())
+async fn remove_dictionary(app: tauri::AppHandle, source_id: SourceID) -> Result<(), String> {
+    modify_dictionary(app, move |dict| {
+        dict.remove_dict(source_id).map_err(|err| err.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-fn set_source_order(state: tauri::State<'_, AppState>, order: Vec<SourceID>) -> Result<(), String> {
-    let mut dict = state.dictionary.lock().unwrap();
-    dict.set_source_order(order)
-        .map_err(|err| err.to_string())?;
-    Ok(())
+async fn set_source_order(app: tauri::AppHandle, order: Vec<SourceID>) -> Result<(), String> {
+    modify_dictionary(app, move |dict| {
+        dict.set_source_order(order).map_err(|err| err.to_string())
+    })
+    .await
 }
 
 #[tauri::command]

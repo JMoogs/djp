@@ -16,5 +16,7 @@ stylo = "0.6.0"
 thiserror = "2.0.12"
 tokio = { version = "1.45.1", features = ["full"] }
 tracing = "0.1.41"
-tracing-test = "0.2.5"
 zip = "4.0.0"
+
+[dev-dependencies]
+tempfile = "3"

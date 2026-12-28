@@ -3,23 +3,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::dicts::{DeinflectionRule, Frequency, Meaning, SourceID, TagInfo, TermMeaning};
 
-use super::{Dictionary, DictionarySourceInfo};
-
 /// A wrapper around a piece of information that includes the source
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash, Encode, Decode)]
 pub(crate) struct SourcedInfo<T> {
     pub(crate) info: T,
     pub(crate) source_id: SourceID,
-}
-
-impl<T> SourcedInfo<T> {
-    pub fn get_source_id(&self) -> SourceID {
-        self.source_id
-    }
-
-    pub fn get_source_info<'a>(&self, dict: &Dictionary) -> Option<DictionarySourceInfo> {
-        dict.lookup_source_info_inner(self.source_id)
-    }
 }
 
 /// Implement Debug for SourcedInfo that only prints the info

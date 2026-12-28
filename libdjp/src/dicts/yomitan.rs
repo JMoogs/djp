@@ -1,23 +1,98 @@
 use bincode::{Decode, Encode};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize, Serializer};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::path::Path;
 use thiserror::Error;
 
-/// A yomitan dictionary.
-/// A dictionary must always contain an index file, and may contain any number of other files
-#[derive(Clone, Debug)]
+/// How much JSON is read from the zip and parsed at a time, measured before parsing.
+///
+/// Parsed entries take several times the memory of their JSON, and up to three batches exist at
+/// once during an import (one being parsed, one waiting, one being written). Files smaller than
+/// this are grouped and parsed in parallel; a larger file is a batch of its own.
+///
+/// Writing to the database is what limits the speed of an import, not parsing, so the batch
+/// size makes no measurable difference to the time and a small one costs nothing. Importing the
+/// five benchmark dictionaries took 30 s (give or take a second) at every size tried, with a
+/// peak memory of 0.4 GB at 1 MiB, 0.5 GB at 4 MiB, 0.8 GB at 8 MiB, 1.3 GB at 16 MiB and
+/// 2.0 GB at 48 MiB.
+const BATCH_BYTES: u64 = 4 * 1024 * 1024;
+
+/// A Yomitan dictionary zip that has been opened but not yet read.
+///
+/// Opening reads only `index.json` and the list of files. The bank files, which hold the
+/// entries, are read in batches while the dictionary is imported (see `read_batch`), so the
+/// whole dictionary is never in memory at once.
+#[derive(Debug)]
 pub struct YomitanDict {
     pub(crate) index: DictionaryIndex,
-    pub(crate) kanji_bank: KanjiBank,
-    pub(crate) kanji_meta_bank: KanjiMetaBank,
-    pub(crate) tag_bank: TagBank,
-    pub(crate) term_bank: TermBank,
-    pub(crate) term_meta_bank: TermMetaBank,
-    // For now try with assets being stored in memory. If this becomes a problem store them on disk instead. Problem: Where to store them? They shouldn't be long lived and should be deleted after being imported into a `Dictionary` structure.
-    pub(crate) assets: HashMap<String, Vec<u8>>,
+    archive: zip::ZipArchive<std::fs::File>,
+    /// The bank files in the order they are imported: by kind, then as listed in the zip
+    banks: Vec<BankFile>,
+    /// Positions in the zip of the files that are not JSON, such as images
+    assets: Vec<usize>,
+    /// How much JSON goes into one batch, `BATCH_BYTES` unless a test changes it
+    pub(crate) batch_bytes: u64,
+}
+
+/// A bank file inside the zip
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct BankFile {
+    /// Position of the file in the zip
+    position: usize,
+    kind: BankKind,
+    /// Size of the JSON once decompressed, as recorded in the zip's directory
+    pub(crate) bytes: u64,
+}
+
+/// The kinds of bank file, in the order they are imported
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum BankKind {
+    Kanji,
+    KanjiMeta,
+    Tag,
+    Term,
+    TermMeta,
+}
+
+impl BankKind {
+    fn of_file(name: &str) -> Option<Self> {
+        if name.starts_with("kanji_bank") {
+            Some(BankKind::Kanji)
+        } else if name.starts_with("kanji_meta") {
+            Some(BankKind::KanjiMeta)
+        } else if name.starts_with("tag") {
+            Some(BankKind::Tag)
+        } else if name.starts_with("term_bank") {
+            Some(BankKind::Term)
+        } else if name.starts_with("term_meta") {
+            Some(BankKind::TermMeta)
+        } else {
+            None
+        }
+    }
+}
+
+/// The parsed contents of one bank file
+pub(crate) enum Bank {
+    Kanji(Vec<KanjiCharacter>),
+    KanjiMeta(Vec<KanjiMeta>),
+    Tag(Vec<Tag>),
+    Term(Vec<Term>),
+    TermMeta(Vec<TermMeta>),
+}
+
+impl Bank {
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Bank::Kanji(rows) => rows.len(),
+            Bank::KanjiMeta(rows) => rows.len(),
+            Bank::Tag(rows) => rows.len(),
+            Bank::Term(rows) => rows.len(),
+            Bank::TermMeta(rows) => rows.len(),
+        }
+    }
 }
 
 #[derive(Debug, Error)]
@@ -37,135 +112,131 @@ pub enum DictError {
 }
 
 impl YomitanDict {
-    /// Create a new dictionary from a yomitan zip file
+    /// Open a yomitan zip file and read its index.
     ///
-    /// This function is parallelized and may use about 50-70mb of memory for a dictionary such as JMDict.
-    // TODO: Add loading for assets (images) that may be used within the dictionary.
+    /// The entries are not read here. They are read, parsed and written a batch at a time when
+    /// the dictionary is added with `Dictionary::add_yomitan`, which is also where a malformed
+    /// bank file is reported.
     pub fn from_zip<P: AsRef<Path>>(file: P) -> Result<Self, DictError> {
         let file_path = file.as_ref();
-        tracing::info!("Loading Yomitan dictionary from zip file: {:?}", file_path);
+        tracing::info!("Opening Yomitan dictionary zip file: {:?}", file_path);
 
         let file = std::fs::File::open(file_path)?;
         let mut archive = zip::ZipArchive::new(file)?;
 
-        // Name, Contents
-        let mut json_files_data: Vec<(String, Vec<u8>)> = Vec::new();
-        // Non-JSON files, such as images
-        let mut non_json_files_data: HashMap<String, Vec<u8>> = HashMap::new();
-
-        for i in 0..archive.len() {
-            let mut file = archive.by_index(i)?;
-            if file.is_file() && file.name().ends_with(".json") {
-                let mut contents = Vec::new();
-                file.read_to_end(&mut contents)?;
-                let name = file.name().to_string();
-                json_files_data.push((name, contents));
-            } else if file.is_file() {
-                // Images and other non-json content
-                let mut contents = Vec::new();
-                file.read_to_end(&mut contents)?;
-                non_json_files_data.insert(file.name().to_string(), contents);
+        let mut index_position = None;
+        let mut banks = Vec::new();
+        let mut assets = Vec::new();
+        for position in 0..archive.len() {
+            // Reads the file's entry in the zip's directory, not its contents
+            let file = archive.by_index_raw(position)?;
+            if !file.is_file() {
+                continue;
+            }
+            let name = file.name();
+            if !name.ends_with(".json") {
+                assets.push(position);
+            } else if name == "index.json" {
+                if index_position.is_some() {
+                    return Err(DictError::MultipleIndexFiles);
+                }
+                index_position = Some(position);
+            } else if let Some(kind) = BankKind::of_file(name) {
+                banks.push(BankFile {
+                    position,
+                    kind,
+                    bytes: file.size(),
+                });
+            } else {
+                tracing::debug!("Skipping unrecognized file: {}", name);
             }
         }
+        // A stable sort: files of one kind stay in the order the zip lists them
+        banks.sort_by_key(|bank| bank.kind);
 
-        let parsed: Vec<Result<YomitanDictParseType, DictError>> = json_files_data
-            .par_iter()
-            .map(|(name, contents)| {
-                if name == "index.json" {
-                    Ok(YomitanDictParseType::Index(serde_json::from_slice(
-                        contents,
-                    )?))
-                } else if name.starts_with("kanji_bank") {
-                    Ok(YomitanDictParseType::KanjiBank(serde_json::from_slice(
-                        contents,
-                    )?))
-                } else if name.starts_with("kanji_meta") {
-                    Ok(YomitanDictParseType::KanjiMetaBank(serde_json::from_slice(
-                        contents,
-                    )?))
-                } else if name.starts_with("tag") {
-                    Ok(YomitanDictParseType::TagBank(serde_json::from_slice(
-                        contents,
-                    )?))
-                } else if name.starts_with("term_bank") {
-                    Ok(YomitanDictParseType::TermBank(serde_json::from_slice(
-                        contents,
-                    )?))
-                } else if name.starts_with("term_meta") {
-                    Ok(YomitanDictParseType::TermMetaBank(serde_json::from_slice(
-                        contents,
-                    )?))
-                } else {
-                    tracing::debug!("Skipping unrecognized file: {}", name);
-                    Ok(YomitanDictParseType::Unknown)
-                }
-            })
-            .collect();
-
-        let mut index: Option<DictionaryIndex> = None;
-        let mut kanji_banks = Vec::new();
-        let mut kanji_meta_banks = Vec::new();
-        let mut tag_banks = Vec::new();
-        let mut term_banks = Vec::new();
-        let mut term_meta_banks = Vec::new();
-
-        for res in parsed {
-            match res? {
-                YomitanDictParseType::Index(dictionary_index) => {
-                    if index.is_some() {
-                        return Err(DictError::MultipleIndexFiles);
-                    } else {
-                        index = Some(dictionary_index);
-                    }
-                }
-                YomitanDictParseType::KanjiBank(kanji_bank) => {
-                    kanji_banks.extend(kanji_bank.0);
-                }
-                YomitanDictParseType::KanjiMetaBank(kanji_meta_bank) => {
-                    kanji_meta_banks.extend(kanji_meta_bank.0);
-                }
-                YomitanDictParseType::TagBank(tag_bank) => {
-                    tag_banks.extend(tag_bank.0);
-                }
-                YomitanDictParseType::TermBank(term_bank) => {
-                    term_banks.extend(term_bank.0);
-                }
-                YomitanDictParseType::TermMetaBank(term_meta_bank) => {
-                    term_meta_banks.extend(term_meta_bank.0);
-                }
-                YomitanDictParseType::Unknown => (),
-            }
-        }
-
-        if index.is_none() {
+        let Some(index_position) = index_position else {
             return Err(DictError::NoIndexFile);
-        }
+        };
+        let mut contents = Vec::new();
+        archive
+            .by_index(index_position)?
+            .read_to_end(&mut contents)?;
+        let index: DictionaryIndex = serde_json::from_slice(&contents)?;
 
-        tracing::info!(
-            "Loaded Yomitan dictionary: {}",
-            index.as_ref().unwrap().title
-        );
+        tracing::info!("Opened Yomitan dictionary: {}", index.title);
 
         Ok(Self {
-            index: index.unwrap(),
-            kanji_bank: KanjiBank(kanji_banks),
-            kanji_meta_bank: KanjiMetaBank(kanji_meta_banks),
-            tag_bank: TagBank(tag_banks),
-            term_bank: TermBank(term_banks),
-            term_meta_bank: TermMetaBank(term_meta_banks),
-            assets: non_json_files_data,
+            index,
+            archive,
+            banks,
+            assets,
+            batch_bytes: BATCH_BYTES,
         })
     }
-}
 
-enum YomitanDictParseType {
-    Index(DictionaryIndex),
-    KanjiBank(KanjiBank),
-    KanjiMetaBank(KanjiMetaBank),
-    TagBank(TagBank),
-    TermBank(TermBank),
-    TermMetaBank(TermMetaBank),
-    Unknown,
+    /// The bank files, split into the batches they are read in. Each batch is as many
+    /// consecutive files as fit in `batch_bytes`, and at least one.
+    pub(crate) fn batches(&self) -> Vec<Vec<BankFile>> {
+        let mut batches: Vec<Vec<BankFile>> = Vec::new();
+        let mut batch_bytes = 0;
+        for bank in &self.banks {
+            match batches.last_mut() {
+                Some(batch) if batch_bytes + bank.bytes <= self.batch_bytes => {
+                    batch.push(*bank);
+                    batch_bytes += bank.bytes;
+                }
+                _ => {
+                    batches.push(vec![*bank]);
+                    batch_bytes = bank.bytes;
+                }
+            }
+        }
+        batches
+    }
+
+    /// Read a batch of bank files from the zip and parse them.
+    ///
+    /// The zip is read by one thread, because a zip archive has a single read position. The
+    /// files are then parsed in parallel, which is where the time goes. Each file's JSON is
+    /// freed as soon as it has been parsed.
+    pub(crate) fn read_batch(&mut self, files: &[BankFile]) -> Result<Vec<Bank>, DictError> {
+        let mut raw: Vec<(BankKind, Vec<u8>)> = Vec::with_capacity(files.len());
+        for bank in files {
+            let mut contents = Vec::new();
+            self.archive
+                .by_index(bank.position)?
+                .read_to_end(&mut contents)?;
+            raw.push((bank.kind, contents));
+        }
+
+        raw.into_par_iter()
+            .map(|(kind, contents)| {
+                Ok(match kind {
+                    BankKind::Kanji => Bank::Kanji(serde_json::from_slice(&contents)?),
+                    BankKind::KanjiMeta => Bank::KanjiMeta(serde_json::from_slice(&contents)?),
+                    BankKind::Tag => Bank::Tag(serde_json::from_slice(&contents)?),
+                    BankKind::Term => Bank::Term(serde_json::from_slice(&contents)?),
+                    BankKind::TermMeta => Bank::TermMeta(serde_json::from_slice(&contents)?),
+                })
+            })
+            .collect()
+    }
+
+    /// Call `write` with the path and contents of each file in the zip that is not JSON
+    /// (images and so on), one file at a time.
+    pub(crate) fn for_each_asset<E: From<DictError>>(
+        &mut self,
+        mut write: impl FnMut(&str, &[u8]) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let mut contents = Vec::new();
+        for &position in &self.assets {
+            let mut file = self.archive.by_index(position).map_err(DictError::from)?;
+            contents.clear();
+            file.read_to_end(&mut contents).map_err(DictError::from)?;
+            write(file.name(), &contents)?;
+        }
+        Ok(())
+    }
 }
 
 /// https://github.com/yomidevs/yomitan/blob/master/ext/data/schemas/dictionary-index-schema.json
@@ -237,9 +308,6 @@ pub(crate) struct TagInfo {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
-pub(crate) struct KanjiBank(pub(crate) Vec<KanjiCharacter>);
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
 /// Kanji character.
 /// String of space-separated onyomi readings for the kanji character. An empty string is treated as no readings.
 /// String of space-separated kunyomi readings for the kanji character. An empty string is treated as no readings.
@@ -254,9 +322,6 @@ pub(crate) struct KanjiCharacter(
     pub(crate) Vec<String>,
     pub(crate) HashMap<String, String>,
 );
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub(crate) struct KanjiMetaBank(pub(crate) Vec<KanjiMeta>);
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 /// Kanji character.
@@ -302,9 +367,6 @@ pub(crate) struct FrequencyComplex {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
-pub(crate) struct TagBank(pub(crate) Vec<Tag>);
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
 /// Tag name.
 /// Category for the tag.
 /// Sorting order for the tag.
@@ -317,9 +379,6 @@ pub(crate) struct Tag(
     pub(crate) String,
     pub(crate) i32,
 );
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub(crate) struct TermBank(pub(crate) Vec<Term>);
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 /// The text for the term.
@@ -391,12 +450,14 @@ pub(crate) enum StructuredContent {
     ContentNode(ContentNode),
 }
 
+// The variants are named after the HTML tags they stand for
+#[allow(clippy::enum_variant_names)]
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(tag = "tag")]
 pub(crate) enum ContentNode {
     #[serde(rename = "br")]
     EmptyTag {
-        data: Option<HashMap<String, String>>,
+        data: Option<BTreeMap<String, String>>,
     },
     #[serde(rename = "ruby")]
     RubyTag(Box<GenericContainer>),
@@ -441,13 +502,13 @@ pub(crate) enum ContentNode {
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub(crate) struct GenericContainer {
     pub(crate) content: Option<StructuredContent>,
-    pub(crate) data: Option<HashMap<String, String>>,
+    pub(crate) data: Option<BTreeMap<String, String>>,
     pub(crate) lang: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub(crate) struct ImageTag {
-    pub(crate) data: Option<HashMap<String, String>>,
+    pub(crate) data: Option<BTreeMap<String, String>>,
     pub(crate) path: String,
     pub(crate) width: Option<f64>,
     pub(crate) height: Option<f64>,
@@ -482,9 +543,10 @@ pub(crate) struct LinkTag {
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub(crate) struct ConfigurableStyleTag {
     pub(crate) content: Option<StructuredContent>,
-    pub(crate) data: Option<HashMap<String, String>>,
+    pub(crate) data: Option<BTreeMap<String, String>>,
     pub(crate) lang: Option<String>,
-    pub(crate) style: Option<Style>,
+    // Boxed: a `Style` is around 800 bytes and most nodes have none
+    pub(crate) style: Option<Box<Style>>,
     pub(crate) title: Option<String>,
     pub(crate) open: Option<bool>,
 }
@@ -493,11 +555,12 @@ pub(crate) struct ConfigurableStyleTag {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TableTag {
     pub(crate) content: Option<StructuredContent>,
-    pub(crate) data: Option<HashMap<String, String>>,
+    pub(crate) data: Option<BTreeMap<String, String>>,
     pub(crate) lang: Option<String>,
     pub(crate) col_span: Option<u32>,
     pub(crate) row_span: Option<u32>,
-    pub(crate) style: Option<Style>,
+    // Boxed: a `Style` is around 800 bytes and most nodes have none
+    pub(crate) style: Option<Box<Style>>,
 }
 
 #[derive(
@@ -600,7 +663,7 @@ impl DecorationLine {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, PartialOrd, Serialize, Deserialize, Encode, Decode)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Encode, Decode)]
 #[serde(untagged)]
 pub(crate) enum NumberOrString {
     Number(f64),
@@ -619,10 +682,20 @@ impl std::hash::Hash for NumberOrString {
 impl Eq for NumberOrString {}
 
 impl Ord for NumberOrString {
+    /// Numbers sort before strings, and numbers by `f64::total_cmp` so that the order is total
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        // This is a simplified comparison; you may need more complex logic
-        // depending on how you use the ordering.
-        self.partial_cmp(other).unwrap_or(std::cmp::Ordering::Equal)
+        match (self, other) {
+            (NumberOrString::Number(a), NumberOrString::Number(b)) => a.total_cmp(b),
+            (NumberOrString::String(a), NumberOrString::String(b)) => a.cmp(b),
+            (NumberOrString::Number(_), NumberOrString::String(_)) => std::cmp::Ordering::Less,
+            (NumberOrString::String(_), NumberOrString::Number(_)) => std::cmp::Ordering::Greater,
+        }
+    }
+}
+
+impl PartialOrd for NumberOrString {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
     }
 }
 
@@ -686,9 +759,6 @@ fn serde_return_true() -> bool {
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub(crate) struct TermDeinflection(pub(crate) String, pub(crate) Vec<String>);
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub(crate) struct TermMetaBank(pub(crate) Vec<TermMeta>);
-
 /// The text for the term.
 /// Type of data. "freq" corresponds to frequency information; "pitch" corresponds to pitch information. "ipa" corresponds to IPA transcription.
 /// Data
@@ -733,6 +803,15 @@ impl TermFrequency {
             TermFrequency::ReadingFreqSimple { frequency, .. } => Some(*frequency),
             TermFrequency::Number(n) => Some(*n),
             TermFrequency::Text(s) => s.parse().ok(),
+        }
+    }
+
+    /// The reading the frequency was given with, if it was given with one
+    pub(crate) fn get_reading(&self) -> Option<&str> {
+        match self {
+            TermFrequency::ReadingAndFrequency { reading, .. }
+            | TermFrequency::ReadingFreqSimple { reading, .. } => Some(reading),
+            _ => None,
         }
     }
 }

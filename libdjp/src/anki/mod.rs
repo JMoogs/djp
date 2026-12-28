@@ -211,10 +211,10 @@ impl AnkiFieldMapping {
             fields.insert(field.clone(), freq_strings.join("\n"));
         }
 
-        if let Some(field) = &self.frequency_average {
-            if let Some(avg) = info.calculate_frequency_arithmetic_mean() {
-                fields.insert(field.clone(), avg.to_string());
-            }
+        if let Some(field) = &self.frequency_average
+            && let Some(avg) = info.calculate_frequency_arithmetic_mean()
+        {
+            fields.insert(field.clone(), avg.to_string());
         }
 
         if let (Some(field), value) = (&self.pitch, &info.pitch) {

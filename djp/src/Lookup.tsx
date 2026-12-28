@@ -7,6 +7,7 @@ import {
   getDictionaryMetadata,
   getTermHtml,
   lookupAll,
+  scanText,
 } from "./ffi";
 import React from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
@@ -18,8 +19,21 @@ export default function Lookup() {
   const [activeTab, setActiveTab] = useState<"kanji" | "vocab">("vocab");
   const [hasSearched, setHasSearched] = useState<boolean>(false); // Tracks if any search has been performed
 
-  const handleSearch = async () => {
-    const term = searchTerm.trim();
+  // The words of the sentence in the search box, once it has been split
+  const [segments, setSegments] = useState<ScanSegment[]>([]);
+
+  // Split what is in the search box into words that can be clicked to look them up
+  const handleScan = async () => {
+    try {
+      setSegments(await scanText(searchTerm));
+    } catch (error) {
+      console.error("Error splitting the sentence:", error);
+      setSegments([]);
+    }
+  };
+
+  const handleSearch = async (query: string = searchTerm) => {
+    const term = query.trim();
     setHasSearched(true); // Always set to true when search is attempted
 
     if (term === "") {
@@ -74,11 +88,40 @@ export default function Lookup() {
             />
             <button
               className="btn btn-primary btn-lg px-6 flex-none"
-              onClick={handleSearch}
+              onClick={() => handleSearch()}
             >
               Search
             </button>
+            <button
+              className="btn btn-neutral btn-lg px-6 flex-none"
+              onClick={handleScan}
+              title="Split a sentence into words"
+            >
+              Split
+            </button>
           </label>
+          {segments.length > 0 && (
+            <p className="mt-4 text-xl leading-loose">
+              {segments.map((segment) =>
+                segment.term ? (
+                  <button
+                    key={segment.start}
+                    className="link link-hover link-primary mx-0.5"
+                    title={
+                      segment.inflection
+                        ? `${segment.inflection.reasons.join(", ")} of ${segment.term}`
+                        : segment.term
+                    }
+                    onClick={() => handleSearch(segment.term)}
+                  >
+                    {segment.text}
+                  </button>
+                ) : (
+                  <span key={segment.start}>{segment.text}</span>
+                ),
+              )}
+            </p>
+          )}
         </div>
       </div>
 
@@ -323,6 +366,12 @@ const TermCard: React.FC<TermCardProps> = ({ term }) => {
           {isAdded ? "Added" : "Add to Anki"}
         </button>
       </div>
+      {term.inflection && (
+        <p className="text-sm text-base-content/70 mb-2">
+          {term.inflection.inflected} ← {term.inflection.reasons.join(", ")} of{" "}
+          {term.inflection.base}
+        </p>
+      )}
       {readingsWithPitch.length > 0 && (
         <p className="text-base text-base-content">
           <strong className="text-primary">
@@ -443,6 +492,7 @@ const TermFrequencies: React.FC<TermFrequenciesProps> = ({ frequencies }) => {
       {frequencies.map((freq) => (
         <span className="badge badge-base-content badge-outline cursor-help text-xs">
           {freq.source.title}: {freq.frequency}
+          {freq.of_reading ? " (in kana)" : ""}
         </span>
       ))}
     </div>

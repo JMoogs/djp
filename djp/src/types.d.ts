@@ -16,6 +16,12 @@ interface DictionaryMetadata {
   last_source_id: number;
 }
 
+// Sent by the backend while a dictionary is being imported
+// Rust: `ImportEvent`
+type ImportProgress =
+  | { stage: "parsing" }
+  | { stage: "inserting"; done: number; total: number };
+
 interface DictionaryInfo {
   id: number;
   title: string;
@@ -43,6 +49,8 @@ interface Tag {
 
 interface Frequency {
   frequency: number;
+  // Set when the number is for the term's reading written in kana, not for the term as written
+  of_reading?: boolean;
   source: Source;
 }
 
@@ -67,6 +75,31 @@ interface TermInfo {
   deinflection_rules: any[];
   pitch: Pitch[];
   ipa: any[];
+  // Present when the term was found by undoing the inflection of what was typed
+  inflection?: Inflection;
+}
+
+// A piece of a scanned sentence: a word, or the text between words
+// Rust: `Segment`
+interface ScanSegment {
+  // Position in the text, in characters
+  start: number;
+  end: number;
+  text: string;
+  // The dictionary term to look up. Absent for text that is not a word.
+  term?: string;
+  inflection?: Inflection;
+}
+
+// How a word that was looked up relates to the dictionary word it was traced back to
+// Rust: `Inflection`
+interface Inflection {
+  // The word as it was typed: 食べました
+  inflected: string;
+  // Its dictionary form: 食べる
+  base: string;
+  // The inflections on the dictionary form, in the order they were added: ["polite past"]
+  reasons: string[];
 }
 
 // Rust: `Pitch`

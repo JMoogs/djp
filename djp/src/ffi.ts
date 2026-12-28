@@ -8,7 +8,7 @@ export const setSourceOrder = (order: number[]): Promise<void> => {
   return invoke("set_source_order", { order: order });
 };
 
-export const loadYomitanDictionary = (path: string) => {
+export const loadYomitanDictionary = (path: string): Promise<void> => {
   return invoke("load_yomitan_dictionary", { dictionaryPath: path });
 };
 
@@ -38,6 +38,10 @@ export const lookupTermByMeaning = (meaning: string): Promise<TermInfo[]> => {
 
 export const lookupAll = (term: string): Promise<TermOrKanji[]> => {
   return invoke("lookup_all", { term: term });
+};
+
+export const scanText = (text: string): Promise<ScanSegment[]> => {
+  return invoke("scan_text", { text: text });
 };
 
 export const getTermHtml = (term: TermMeaning): Promise<string> => {

@@ -1,0 +1,15 @@
+# Build flags for the SQLite that rusqlite compiles in ("bundled").
+#
+# Its default build has two locks that every connection in the process shares, so lookups on
+# separate connections on separate threads queued behind each other anyway:
+#
+# - SQLITE_ENABLE_MEMORY_MANAGEMENT makes all connections share one page cache, behind one
+#   lock, so that `sqlite3_release_memory` can take pages from any of them. djp never calls it.
+# - Memory statistics (SQLITE_DEFAULT_MEMSTATUS) take a lock on every allocation to keep
+#   counters that djp never reads.
+#
+# Measured with exact lookups on 1 to 12 threads, each thread on its own read-only connection
+# (Apple M4 Pro, 256 MiB page cache per connection). Lookups per second with the default build:
+# 76,000 on 1 thread, 57,000 on 4, 34,000 on 8. With these flags: 77,000, 257,000, 236,000.
+[env]
+LIBSQLITE3_FLAGS = "-USQLITE_ENABLE_MEMORY_MANAGEMENT -DSQLITE_DEFAULT_MEMSTATUS=0"

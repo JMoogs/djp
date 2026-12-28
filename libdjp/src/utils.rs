@@ -5,7 +5,7 @@ use std::{
 
 /// Check if a character is a CJK ideograph
 pub fn is_cjk_ideograph(c: char) -> bool {
-    c >= '\u{4E00}' && c <= '\u{9FFF}'
+    ('\u{4E00}'..='\u{9FFF}').contains(&c)
 }
 
 pub fn is_hiragana(c: char) -> bool {
@@ -55,11 +55,13 @@ pub fn romaji_to_hiragana(s: &str) -> String {
 
     loop {
         // We only want to convert 'n' to ん if the next character is not a vowel,
-        // so add the next character to the buffer if it is a vowel
-        if buf == "n" {
-            if let Some('a') | Some('i') | Some('u') | Some('e') | Some('o') = chars.front() {
-                buf.push(chars.pop_front().unwrap());
-            }
+        // so add the next character to the buffer if it is a vowel. The same goes for 'y',
+        // which starts にゃ, にゅ and にょ.
+        if buf.eq_ignore_ascii_case("n")
+            && let Some('a' | 'i' | 'u' | 'e' | 'o' | 'y' | 'A' | 'I' | 'U' | 'E' | 'O' | 'Y') =
+                chars.front()
+        {
+            buf.push(chars.pop_front().unwrap());
         }
         let conv = try_convert(&buf);
         match conv {
@@ -211,13 +213,23 @@ fn try_convert(s: &str) -> Option<String> {
         "?" => Some("？"),
         "n" => Some("ん"),
         x if x.len() < 2 => None,
+        // Hepburn doubles "ch" as "tch" (e.g. "matcha")
+        x if x.starts_with("tch") => {
+            let mut s = String::from('っ');
+            s.push_str(&try_convert(&x[1..])?);
+            return Some(s);
+        }
         // Check for double consonants (e.g. "kka") to convert to small tsu (っ)
         x => {
             // At this point x.len() >= 2 (bytes). For pure ASCII romaji this guarantees
             // at least 2 characters, but guard against unexpected multi-byte input.
             let mut chars = x.chars();
-            let first = chars.next().expect("non-empty input guaranteed by match guard");
-            let second = chars.next().expect("multi-byte single character in romaji input");
+            let first = chars
+                .next()
+                .expect("non-empty input guaranteed by match guard");
+            let second = chars
+                .next()
+                .expect("multi-byte single character in romaji input");
             if first != second {
                 return None;
             } else {
@@ -240,90 +252,11 @@ pub fn romaji_to_katakana(s: &str) -> String {
 /// input is not full kana or romaji.
 pub fn all_to_hiragana(s: &str) -> Option<String> {
     if s.chars().all(is_kana) {
-        return Some(katakana_to_hiragana_str(s));
+        Some(katakana_to_hiragana_str(s))
     } else if s.chars().all(|c| c.is_ascii_alphabetic()) {
-        return Some(romaji_to_hiragana(s));
+        Some(romaji_to_hiragana(s))
     } else {
         None
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hiragana_katakana_conversion() {
-        let hiragana = vec![
-            "こんにちは",
-            "さようなら",
-            "ありがとう",
-            "おはようございます",
-            "こんばんは",
-            "すみません",
-            "いらっしゃいませ",
-            "いただきます",
-            "ごちそうさまでした",
-            "おめでとうございます",
-        ];
-
-        let katakana = vec![
-            "コンニチハ",
-            "サヨウナラ",
-            "アリガトウ",
-            "オハヨウゴザイマス",
-            "コンバンハ",
-            "スミマセン",
-            "イラッシャイマセ",
-            "イタダキマス",
-            "ゴチソウサマデシタ",
-            "オメデトウゴザイマス",
-        ];
-
-        for (h, k) in hiragana.iter().zip(katakana.iter()) {
-            assert_eq!(hiragana_to_katakana_str(h), *k);
-            assert_eq!(katakana_to_hiragana_str(k), *h);
-        }
-    }
-
-    #[test]
-    fn romaji_to_hiragana_conversion() {
-        let romaji = vec![
-            "konnichiha",
-            "sayounara",
-            "arigatou",
-            "ohayougozaimasu",
-            "konbanha",
-            "sumimasen",
-            "irasshaimase",
-            "itadakimasu",
-            "gochisousamadeshita",
-            "omedetougozaimasu",
-        ];
-
-        let hiragana = vec![
-            "こんにちは",
-            "さようなら",
-            "ありがとう",
-            "おはようございます",
-            "こんばんは",
-            "すみません",
-            "いらっしゃいませ",
-            "いただきます",
-            "ごちそうさまでした",
-            "おめでとうございます",
-        ];
-
-        for (r, h) in romaji.iter().zip(hiragana.iter()) {
-            assert_eq!(romaji_to_hiragana(r), *h);
-        }
-
-        assert_eq!(
-            romaji_to_hiragana(
-                "Mukashi, miyako no chikaku no mura ni taketori no okina to yobarete iru ojiisan ga imashita."
-            ),
-            "むかし、 みやこ の ちかく の むら に たけとり の おきな と よばれて いる おじいさん が いました。"
-        )
     }
 }
 
@@ -414,3 +347,147 @@ static HIRAGANA_TO_KATAKANA: LazyLock<HashMap<char, char>> = LazyLock::new(|| {
         ('ゞ', 'ヾ'),
     ])
 });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hiragana_katakana_conversion() {
+        let hiragana = vec![
+            "こんにちは",
+            "さようなら",
+            "ありがとう",
+            "おはようございます",
+            "こんばんは",
+            "すみません",
+            "いらっしゃいませ",
+            "いただきます",
+            "ごちそうさまでした",
+            "おめでとうございます",
+        ];
+
+        let katakana = vec![
+            "コンニチハ",
+            "サヨウナラ",
+            "アリガトウ",
+            "オハヨウゴザイマス",
+            "コンバンハ",
+            "スミマセン",
+            "イラッシャイマセ",
+            "イタダキマス",
+            "ゴチソウサマデシタ",
+            "オメデトウゴザイマス",
+        ];
+
+        for (h, k) in hiragana.iter().zip(katakana.iter()) {
+            assert_eq!(hiragana_to_katakana_str(h), *k);
+            assert_eq!(katakana_to_hiragana_str(k), *h);
+        }
+    }
+
+    #[test]
+    fn romaji_to_hiragana_conversion() {
+        let romaji = vec![
+            "konnichiha",
+            "sayounara",
+            "arigatou",
+            "ohayougozaimasu",
+            "konbanha",
+            "sumimasen",
+            "irasshaimase",
+            "itadakimasu",
+            "gochisousamadeshita",
+            "omedetougozaimasu",
+        ];
+
+        let hiragana = vec![
+            "こんにちは",
+            "さようなら",
+            "ありがとう",
+            "おはようございます",
+            "こんばんは",
+            "すみません",
+            "いらっしゃいませ",
+            "いただきます",
+            "ごちそうさまでした",
+            "おめでとうございます",
+        ];
+
+        for (r, h) in romaji.iter().zip(hiragana.iter()) {
+            assert_eq!(romaji_to_hiragana(r), *h);
+        }
+
+        assert_eq!(
+            romaji_to_hiragana(
+                "Mukashi, miyako no chikaku no mura ni taketori no okina to yobarete iru ojiisan ga imashita."
+            ),
+            "むかし、 みやこ の ちかく の むら に たけとり の おきな と よばれて いる おじいさん が いました。"
+        )
+    }
+
+    #[test]
+    fn romaji_gemination() {
+        // A doubled consonant becomes a small tsu followed by the mora
+        assert_eq!(romaji_to_hiragana("kitte"), "きって");
+        assert_eq!(romaji_to_hiragana("gakkou"), "がっこう");
+        assert_eq!(romaji_to_hiragana("zasshi"), "ざっし");
+        assert_eq!(romaji_to_hiragana("kippu"), "きっぷ");
+        assert_eq!(romaji_to_hiragana("issho"), "いっしょ");
+        // Hepburn writes a doubled "ch" as "tch"
+        assert_eq!(romaji_to_hiragana("matcha"), "まっちゃ");
+        // A doubled n is not gemination, it is ん followed by an n-row mora
+        assert_eq!(romaji_to_hiragana("onna"), "おんな");
+        assert_eq!(romaji_to_hiragana("minna"), "みんな");
+    }
+
+    #[test]
+    fn romaji_n_before_vowels_and_consonants() {
+        // n followed by a vowel is an n-row mora
+        assert_eq!(romaji_to_hiragana("kani"), "かに");
+        assert_eq!(romaji_to_hiragana("neko"), "ねこ");
+        assert_eq!(romaji_to_hiragana("nyuusu"), "にゅうす");
+        assert_eq!(romaji_to_hiragana("konnyaku"), "こんにゃく");
+        assert_eq!(romaji_to_hiragana("NEKO"), "ねこ");
+        // n followed by a consonant, or at the end of the word, is ん
+        assert_eq!(romaji_to_hiragana("kantan"), "かんたん");
+        assert_eq!(romaji_to_hiragana("shinbun"), "しんぶん");
+        assert_eq!(romaji_to_hiragana("hon"), "ほん");
+        assert_eq!(romaji_to_hiragana("n"), "ん");
+        // ん before a vowel has to be typed as "nn", otherwise the n joins the vowel
+        assert_eq!(romaji_to_hiragana("tennin"), "てんにん");
+        assert_eq!(romaji_to_hiragana("tenin"), "てにん");
+    }
+
+    #[test]
+    fn romaji_long_vowels() {
+        // Long vowels are written out the way they are spelled in kana
+        assert_eq!(romaji_to_hiragana("toukyou"), "とうきょう");
+        assert_eq!(romaji_to_hiragana("ookii"), "おおきい");
+        assert_eq!(romaji_to_hiragana("sensei"), "せんせい");
+        assert_eq!(romaji_to_hiragana("obaasan"), "おばあさん");
+        assert_eq!(romaji_to_hiragana("juu"), "じゅう");
+    }
+
+    #[test]
+    fn romaji_spelling_variants_and_case() {
+        assert_eq!(romaji_to_hiragana("si"), romaji_to_hiragana("shi"));
+        assert_eq!(romaji_to_hiragana("tu"), romaji_to_hiragana("tsu"));
+        assert_eq!(romaji_to_hiragana("hu"), romaji_to_hiragana("fu"));
+        assert_eq!(romaji_to_hiragana("zya"), romaji_to_hiragana("ja"));
+        assert_eq!(romaji_to_hiragana("TOKYO"), "ときょ");
+        assert_eq!(romaji_to_katakana("terebi"), "テレビ");
+        // Letters that are not romaji are passed through unchanged
+        assert_eq!(romaji_to_hiragana("dog"), "どg");
+    }
+
+    #[test]
+    fn all_to_hiragana_accepts_kana_or_romaji_but_not_a_mix() {
+        assert_eq!(all_to_hiragana("イヌ").as_deref(), Some("いぬ"));
+        assert_eq!(all_to_hiragana("いぬ").as_deref(), Some("いぬ"));
+        assert_eq!(all_to_hiragana("inu").as_deref(), Some("いぬ"));
+        assert_eq!(all_to_hiragana("いnu"), None);
+        assert_eq!(all_to_hiragana("犬"), None);
+        assert_eq!(all_to_hiragana("to eat"), None);
+    }
+}
